@@ -12,6 +12,8 @@ Angepasste Frontend- und Server-Builds von [SAM](https://github.com/fhm84/sam) f
 
 Bestehende Stufe 1 wird als A angezeigt und erst beim nächsten manuellen Speichern des Notenformulars auf 2 vereinheitlicht. Keine Datenbankmigration. Deutsch und Englisch zeigen die gleichen Buchstaben; die API behält die bisherigen Zahlenwerte. Ohne Einstufung bleibt weiterhin möglich. Dies ist eine lokale Zuordnung, keine offizielle Verbandsklassifizierung.
 
+In der Tabellenansicht der Notenübersicht stehen Arrangeur und Schwierigkeitsgrad als eigene Spalten neben dem Komponisten. Der Schwierigkeitsgrad verwendet A–E; fehlende Angaben erscheinen als „—“.
+
 ## Noten hinzufügen für alle angemeldeten Mitglieder
 
 Frontend **und** Backend gehören zusammen. Beide Images einsetzen:
