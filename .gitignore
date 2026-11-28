@@ -3,3 +3,4 @@ upstream/
 verification/node_modules/
 verification/test-results/
 verification/playwright-report/
+__pycache__/

@@ -1,6 +1,6 @@
 # SAM Musikkapelle
 
-Angepasste Frontend- und Server-Builds von [SAM](https://github.com/fhm84/sam) für genau fünf auswählbare Schwierigkeitsstufen. Quellstand und Änderungen sind durch `UPSTREAM_COMMIT` und `patches/five-levels.patch` festgelegt. Ein upstream Update erfolgt bewusst, nicht automatisch beim Neubauen.
+Angepasste Frontend- und Server-Builds von [SAM](https://github.com/fhm84/sam) für genau fünf auswählbare Schwierigkeitsstufen. Quellstand und Änderungen sind durch `UPSTREAM_COMMIT` und `patches/five-levels.patch` festgelegt. Das Repository speichert den Anpassungs-Patch und den festgelegten Originalstand, keine vollständige Kopie von SAM. Der Originalstand wird automatisch nachgeführt, sobald die Prüfungen erfolgreich sind.
 
 | Auswahl | Bisherige Bezeichnung | API-Wert beim Speichern |
 |---|---|---|
@@ -37,7 +37,7 @@ CI führt Backend-Tests auf PostgreSQL, die Frontend-Tests sowie Chromium-Prüfu
 
 GitHub Actions prüft bei Push auf `main` und bei manueller Ausführung Backend, Frontend und Browser-Verhalten. Anschließend werden beide Images für `linux/amd64` und `linux/arm64` veröffentlicht. Der UI-Build wartet auf erfolgreiche Server- und Browser-Prüfungen. Erst nach vollständig erfolgreichem Workflow beide Images gemeinsam aktualisieren.
 
-`latest` folgt dem letzten erfolgreichen Build des jeweiligen Images. Zusätzlich gibt es unveränderliche `sha-<vollständiger Commit>`-Tags. Für Deployments beide Images auf denselben geprüften Commit festlegen.
+Die Build-Jobs veröffentlichen zunächst nur `sha-<vollständiger Commit>`. Erst wenn Server, Oberfläche und alle Tests erfolgreich sind, setzt ein abschließender Job die beiden `latest`-Tags. Registry-Tags können nicht atomar gemeinsam geändert werden: Für reproduzierbare Deployments beide Images auf denselben geprüften SHA-Tag festlegen. Ein Fehler beim zweiten Tag kann durch erneutes Ausführen des abschließenden Jobs behoben werden.
 
 GitHub kann neue Container-Pakete zunächst privat anlegen: Unter dem Paket → Package settings → Change visibility auf Public setzen, damit Docker ohne Registry-Anmeldung laden kann. Ein öffentliches Repository allein garantiert kein öffentliches Paket.
 
@@ -52,11 +52,25 @@ sh scripts/smoke-test.sh sam-musikkapelle-ui:test
 
 Der Build bezieht den festgelegten öffentlichen SAM-Commit, prüft und wendet den Patch an und baut Angular. Es werden keine Zugangsdaten, Domains oder Host-Konfigurationen benötigt. Der Smoke-Test prüft die ausgelieferten Dateien und Übersetzungen; er ersetzt keinen interaktiven Test von Login und Notenbearbeitung mit einem SAM-Server.
 
-## Updates und Rückweg
+## Automatische Original-Updates
 
-Frontend und Server müssen aus demselben geprüften Build stammen. Vor einem Upstream-Update `UPSTREAM_COMMIT` und den Patch anpassen, Tests ausführen und Login, Notenformular und Speichern prüfen. Das Backend nicht unabhängig auf eine inkompatible Version aktualisieren.
+Der Workflow [Follow published upstream Docker images](https://github.com/mschabhuettl/sam-musikkapelle/actions/workflows/upstream.yml) läuft täglich um **04:23 UTC** und kann unter Actions auch manuell gestartet werden. GitHub kann geplante Ausführungen verzögern.
 
-Zur bisherigen Oberfläche zurückkehren: `image: ghcr.io/fhm84/sam-ui:<bisheriger-tag>` wiederherstellen. Ein zuvor als A gespeicherter Datensatz erscheint dort als Leicht.
+Er liest die Quellstand-Labels der veröffentlichten Original-Images `ghcr.io/fhm84/sam:latest` und `ghcr.io/fhm84/sam-ui:latest`. Server und UI müssen für Linux amd64 und arm64 denselben vollständigen Commit aus dem Original-Repository nennen. Werden die Images gerade nacheinander veröffentlicht, wartet die Automatik bis zum nächsten Lauf.
+
+Bei einem neuen Stand aktualisiert sie `UPSTREAM_COMMIT` und überträgt unseren Patch. Wenn direktes Anwenden nicht möglich ist, versucht Git einen Drei-Wege-Merge mit den ursprünglichen Dateien. Echte Konflikte werden nicht automatisch geraten oder verworfen.
+
+Der Kandidat landet auf `automation/upstream`. Dort laufen sämtliche Backend-, Frontend-, Browser- und Container-Prüfungen. Erst nach erfolgreichem Build beider Images wird der Kandidat nach `main` übernommen und werden die `latest`-Tags freigegeben. Hat sich `main` zwischenzeitlich geändert, bricht die Übernahme ab; der nächste Tageslauf beginnt vom neuen Stand. Ein Kandidat darf nur Quellstand und Patch ändern.
+
+Bei Konflikten oder fehlgeschlagenen Tests bleiben `main` und die bisher freigegebenen Images unverändert. Der Fehler steht im jeweiligen Actions-Lauf; E-Mail-Benachrichtigungen hängen von den persönlichen GitHub-Notification-Einstellungen ab. Fehler werden am nächsten Tag erneut geprüft, benötigen bei einer inkompatiblen Originaländerung aber eine Anpassung des Patches.
+
+In ruhigen Phasen schreibt die Automatik nach 30 Tagen einen Prüfvermerk nach `.github/upstream-status.json`. Dadurch bleibt Repository-Aktivität bestehen, damit GitHub den Zeitplan nicht wegen 60 Tagen Inaktivität deaktiviert. Es werden keine persönlichen Zugangsschlüssel benötigt; die Workflows verwenden das kurzlebige `GITHUB_TOKEN`. Branch-Regeln, die direkte Bot-Pushes auf `main` sperren, würden die automatische Übernahme blockieren.
+
+Die Automatik aktualisiert ausschließlich dieses Repository und dessen Docker-Images. Ein laufender Docker-/Portainer-Stack mit festem SHA-Tag wird dadurch **nicht** verändert.
+
+## Rückweg
+
+Für einen Rückweg beide Images aus demselben früheren erfolgreichen Build einsetzen. Bei Original-Updates können Datenbankmigrationen auftreten; ein älteres Image allein ist deshalb kein garantierter Datenbank-Rollback. Das zuletzt ausgegebene Stack-YAML bleibt auf seinem festen Stand.
 
 ## Quellcode und Lizenz
 

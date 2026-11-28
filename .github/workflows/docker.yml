@@ -7,16 +7,28 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      promote_upstream:
+        description: Promote a tested automation/upstream candidate
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: docker-${{ github.ref }}
+  group: sam-image-publication
   cancel-in-progress: false
 
 jobs:
+  automation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: python3 -m unittest discover -s tests -v
+
   server:
+    needs: automation
     runs-on: ubuntu-latest
     timeout-minutes: 35
     permissions:
@@ -56,8 +68,7 @@ jobs:
             -Dquarkus.container-image.push=true \
             -Dquarkus.container-image.group="$OWNER" \
             -Dquarkus.container-image.name=sam-musikkapelle-server \
-            -Dquarkus.container-image.tag=latest \
-            -Dquarkus.container-image.additional-tags="sha-$REVISION" \
+            -Dquarkus.container-image.tag="sha-$REVISION" \
             -Dquarkus.container-image.labels.\"org.opencontainers.image.source\"="https://github.com/${{ github.repository }}" \
             -Dquarkus.container-image.labels.\"org.opencontainers.image.licenses\"=EUPL-1.2 \
             -Dquarkus.jib.platforms=linux/amd64,linux/arm64
@@ -69,6 +80,7 @@ jobs:
           path: upstream/**/target/surefire-reports/
 
   browser:
+    needs: automation
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -131,8 +143,6 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository_owner }}/sam-musikkapelle-ui
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
             type=sha,format=long
       - name: Publish amd64 and arm64 images
         if: github.event_name != 'pull_request'
@@ -153,3 +163,51 @@ jobs:
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
           printf 'Image for deployment: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  promote:
+    name: Promote tested source and paired images
+    needs: [server, browser, build]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' ||
+       (inputs.promote_upstream && github.ref == 'refs/heads/automation/upstream'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify images, promote the candidate, then update latest
+        env:
+          REVISION: ${{ github.sha }}
+          OWNER: ${{ github.repository_owner }}
+          AUTOMATIC: ${{ inputs.promote_upstream && github.ref == 'refs/heads/automation/upstream' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          main=$(git rev-parse origin/main)
+          args=()
+          if [ "$AUTOMATIC" = true ]; then args+=(--automatic); fi
+          python3 scripts/check-promotion.py "$REVISION" "$main" "${args[@]}"
+          for image in sam-musikkapelle-server sam-musikkapelle-ui; do
+            docker buildx imagetools inspect "ghcr.io/$OWNER/$image:sha-$REVISION" > /dev/null
+          done
+          if [ "$AUTOMATIC" = true ] && [ "$main" != "$REVISION" ]; then
+            # A concurrent main change rejects this fast-forward; never overwrite it.
+            git push origin "$REVISION:refs/heads/main"
+          fi
+          for image in sam-musikkapelle-server sam-musikkapelle-ui; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/$OWNER/$image:latest" "ghcr.io/$OWNER/$image:sha-$REVISION"
+          done
+          printf 'Source and both images released at `%s`.\n' "$REVISION" >> "$GITHUB_STEP_SUMMARY"

@@ -13,5 +13,7 @@ git -C "$target" remote add origin https://github.com/fhm84/sam.git
 git -C "$target" fetch --depth=1 origin "$commit"
 git -C "$target" checkout --detach -q FETCH_HEAD
 test "$(git -C "$target" rev-parse HEAD)" = "$commit"
-git -C "$target" apply --check "$project_dir/patches/five-levels.patch"
-git -C "$target" apply "$project_dir/patches/five-levels.patch"
+if [ -s "$project_dir/patches/five-levels.patch" ]; then
+  git -C "$target" apply --check "$project_dir/patches/five-levels.patch"
+  git -C "$target" apply "$project_dir/patches/five-levels.patch"
+fi

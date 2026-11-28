@@ -1,0 +1,79 @@
+name: Follow published upstream Docker images
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/upstream.yml'
+      - 'scripts/upstream.py'
+      - 'tests/test_automation.py'
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: upstream-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Test update and conflict handling
+        run: python3 -m unittest discover -s tests -v
+      - name: Check published source and dispatch a candidate build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch=automation/upstream
+          # Leave an existing candidate alone while its tests/build are running.
+          active=$(gh api "repos/$REPOSITORY/actions/workflows/docker.yml/runs?branch=$branch&per_page=10" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [ "$active" -gt 0 ]; then
+            echo 'A candidate is already being tested.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 scripts/upstream.py > /tmp/upstream-result.json
+          cat /tmp/upstream-result.json >> "$GITHUB_STEP_SUMMARY"
+          status=$(python3 -c 'import json; print(json.load(open("/tmp/upstream-result.json"))["status"])')
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [ "$status" = updated ]; then
+            # The candidate is based on current main and contains only pin/patch changes.
+            git add UPSTREAM_COMMIT patches/five-levels.patch
+            git commit -m "chore: follow published SAM $(cat UPSTREAM_COMMIT)"
+            previous=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
+            git push --force-with-lease="refs/heads/$branch:$previous" origin "HEAD:refs/heads/$branch"
+            # GITHUB_TOKEN pushes don't start workflows; dispatch explicitly does.
+            gh workflow run docker.yml --repo "$REPOSITORY" --ref "$branch" -f promote_upstream=true
+          elif [ "$status" = current ]; then
+            # Keep a monthly audit record, including during a quiet upstream period.
+            # This also prevents GitHub disabling the schedule after 60 inactive days.
+            age=$(( $(date +%s) - $(git log -1 --format=%ct) ))
+            if [ "$age" -ge 2592000 ]; then
+              cp /tmp/upstream-result.json .github/upstream-status.json
+              python3 - <<'PY'
+          import datetime, json
+          from pathlib import Path
+          p = Path('.github/upstream-status.json')
+          data = json.loads(p.read_text())
+          data['checked_at'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+          p.write_text(json.dumps(data, indent=2) + '\n')
+          PY
+              git add .github/upstream-status.json
+              git commit -m 'chore: record monthly upstream publication check'
+              git push origin HEAD:main
+            fi
+          fi
