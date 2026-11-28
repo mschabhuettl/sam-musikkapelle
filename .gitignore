@@ -1,2 +1,5 @@
 upstream/
 *.tar.gz
+verification/node_modules/
+verification/test-results/
+verification/playwright-report/

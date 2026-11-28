@@ -1,4 +1,4 @@
-# SAM UI mit fünf Schwierigkeitsstufen A–E
+# SAM: fünf Schwierigkeitsstufen und Notenbeiträge aller Mitglieder
 
 Eigener Frontend-Build von [SAM](https://github.com/fhm84/sam) für genau fünf auswählbare Schwierigkeitsstufen. Quellstand und Änderungen sind durch `UPSTREAM_COMMIT` und `patches/five-levels.patch` festgelegt. Ein upstream Update erfolgt bewusst, nicht automatisch beim Neubauen.
 
@@ -12,7 +12,28 @@ Eigener Frontend-Build von [SAM](https://github.com/fhm84/sam) für genau fünf 
 
 Bestehende Stufe 1 wird als A angezeigt und erst beim nächsten manuellen Speichern des Notenformulars auf 2 vereinheitlicht. Keine Datenbankmigration. Deutsch und Englisch zeigen die gleichen Buchstaben; die API behält die bisherigen Zahlenwerte. Ohne Einstufung bleibt weiterhin möglich. Dies ist eine lokale Zuordnung, keine offizielle Verbandsklassifizierung.
 
-## Image verwenden
+## Noten hinzufügen für alle angemeldeten Mitglieder
+
+Der neue Kanal `members` enthält ein angepasstes Frontend **und** Backend. Beide zusammen einsetzen:
+
+```yaml
+  sam-ui:
+    image: ghcr.io/mschabhuettl/sam-ui-abcde:members
+    pull_policy: always
+  sam-server:
+    image: ghcr.io/mschabhuettl/sam-ui-abcde-server:members
+    pull_policy: always
+```
+
+Alle übrigen Einstellungen des vorhandenen Stacks behalten. Keine zusätzlichen Keycloak-Rollen und keine neue Datenbankmigration nötig. `latest` bleibt beim bisherigen A–E-Frontend; der `members`-Kanal wird separat veröffentlicht. Für reproduzierbare Deployments die `sha-<vollständiger Commit>`-Tags beider Images aus demselben erfolgreichen Actions-Lauf verwenden.
+
+Alle angemeldeten Nutzer können unter **Noten → Notenblatt hinzufügen** neue Einträge anlegen und bis zu 20 PDFs gleich im Formular auswählen. Komponist/Arrangeur können ausgewählt oder als neuer Name eingegeben werden. Vorhandene Noten, spätere Uploads und Zuordnungen zu Konzertlisten bleiben Notenwarten/Admins vorbehalten. Die PDFs werden zunächst ohne Stimmentyp am neuen Noteneintrag abgelegt; die Stimmenzuordnung übernimmt der Notenwart.
+
+Das Backend prüft diese Grenzen selbst. PDF-Upload und Anlage des Noteneintrags werden gemeinsam gespeichert oder bei Fehler zurückgerollt. Die Berechtigung gilt für jeden gültig angemeldeten SAM-Nutzer; eine zusätzliche Ensemble-Zuordnung ist nicht erforderlich.
+
+CI führt Backend-Tests auf PostgreSQL, die Frontend-Tests sowie Chromium-Prüfungen des echten Notenformulars mit simuliertem Mitglied und API auf Desktop/Mobil aus. Der Browser-Test ersetzt keinen Test der produktiven Keycloak-Anmeldung. Java-Quellen werden beim Backend-Build mit dem Upstream-Formatter formatiert; der zugehörige Quellcode wird auch im Server-Image mitgeliefert.
+
+## Bisheriges A–E-Frontend ohne Server-Anpassung
 
 GitHub Actions baut bei Push auf `main`, bei `v*`-Tags und bei manueller Ausführung. Das Image wird nach TypeScript-Prüfung, den betroffenen Unit-Tests und einem Container-Smoke-Test für `linux/amd64` und `linux/arm64` nach GHCR übertragen.
 
@@ -45,7 +66,7 @@ Zur bisherigen Oberfläche zurückkehren: `image: ghcr.io/fhm84/sam-ui:<bisherig
 
 ## Quellcode und Lizenz
 
-SAM stammt von den Mitwirkenden des [Upstream-Projekts](https://github.com/fhm84/sam) und steht unter EUPL-1.2; siehe [LICENSE](LICENSE). Diese Anpassung wird ebenfalls unter EUPL-1.2 bereitgestellt. Sie verändert ausschließlich die Schwierigkeitenauswahl, deren Beschriftung und zugehörige Tests.
+SAM stammt von den Mitwirkenden des [Upstream-Projekts](https://github.com/fhm84/sam) und steht unter EUPL-1.2; siehe [LICENSE](LICENSE). Diese Anpassung wird ebenfalls unter EUPL-1.2 bereitgestellt. Sie verändert die Schwierigkeitenauswahl und ermöglicht authentifizierten Mitgliedern neue Noteneinträge mit initialen PDFs.
 
 Der vollständige zugehörige SAM-Quellcode einschließlich Patch liegt in jedem Image unter `/usr/share/sam/source.tar.gz`, die Lizenz unter `/usr/share/sam/LICENSE`. Zum Extrahieren:
 

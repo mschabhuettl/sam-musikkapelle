@@ -1,5 +1,289 @@
+diff --git a/api/src/main/java/de/halbmann/sam/api/boundary/SheetsResource.java b/api/src/main/java/de/halbmann/sam/api/boundary/SheetsResource.java
+index afbec93..2ba63b7 100644
+--- a/api/src/main/java/de/halbmann/sam/api/boundary/SheetsResource.java
++++ b/api/src/main/java/de/halbmann/sam/api/boundary/SheetsResource.java
+@@ -40,6 +40,12 @@ public interface SheetsResource {
+     @POST
+     SheetMusic add(@Valid CreateSheetMusic sheetMusic);
+ 
++    /** Creates a new sheet with optional initial PDFs; never attaches to an existing sheet. */
++    @POST
++    @Path("contributions")
++    @Consumes(MediaType.MULTIPART_FORM_DATA)
++    SheetMusic contribute(@Valid @BeanParam SheetContributionRequest request);
++
+     /**
+      * Loads a specific sheet music by its ID.
+      *
+diff --git a/api/src/main/java/de/halbmann/sam/api/entity/sheets/SheetContributionRequest.java b/api/src/main/java/de/halbmann/sam/api/entity/sheets/SheetContributionRequest.java
+new file mode 100644
+index 0000000..ee0d421
+--- /dev/null
++++ b/api/src/main/java/de/halbmann/sam/api/entity/sheets/SheetContributionRequest.java
+@@ -0,0 +1,27 @@
++package de.halbmann.sam.api.entity.sheets;
++
++import jakarta.validation.Valid;
++import jakarta.validation.constraints.NotNull;
++import jakarta.validation.constraints.Size;
++import jakarta.ws.rs.FormParam;
++import jakarta.ws.rs.core.MediaType;
++import java.util.List;
++import lombok.Getter;
++import lombok.Setter;
++import org.jboss.resteasy.reactive.PartType;
++import org.jboss.resteasy.reactive.multipart.FileUpload;
++
++/** A new sheet and its initial PDFs, submitted together by any signed-in member. */
++@Getter
++@Setter
++public class SheetContributionRequest {
++    @FormParam("metadata")
++    @PartType(MediaType.APPLICATION_JSON)
++    @NotNull
++    @Valid
++    CreateSheetMusic metadata;
++
++    @FormParam("files")
++    @Size(max = 20)
++    List<FileUpload> files;
++}
+diff --git a/docs/features/api-surface.md b/docs/features/api-surface.md
+index d121752..f4826ab 100644
+--- a/docs/features/api-surface.md
++++ b/docs/features/api-surface.md
+@@ -101,3 +101,7 @@ Also unauthenticated, outside `/api/*`:
+ 
+ - [API Design concept](../architecture/concepts/api-design.md) — sub-resource pattern, shared interfaces
+ - [Security concept](../architecture/concepts/security.md) — roles and enforcement details
++
++## Local member contribution endpoint
++
++`POST /sheets/contributions`: authenticated users; multipart `metadata` (`CreateSheetMusic`, application/json) and up to 20 `files` (PDF). `POST /sheets` is also open to authenticated users. For both endpoints, a non-null collectionId requires admin/music_librarian. Existing mutation endpoints remain role restricted.
+diff --git a/docs/features/sheets.md b/docs/features/sheets.md
+index 2cc0264..01f8f3a 100644
+--- a/docs/features/sheets.md
++++ b/docs/features/sheets.md
+@@ -106,3 +106,7 @@ tonal center.
+ 
+ - [Instrumentations](instrumentations.md) — the parts belonging to a sheet
+ - [AI Data Enrichment](ai-enrichment.md) — AI suggestions for missing metadata
++
++## Member contributions (local customization)
++
++Every authenticated user may create a new sheet with `POST /sheets`. The form accepts up to 20 initial PDFs using `POST /sheets/contributions` (multipart JSON `metadata`, repeated `files`). Creation and attachment linking share one transaction; invalid uploads roll back the new record. The server creates the target sheet ID. Plain members cannot add to collections, edit/delete sheets, append/relink/delete existing attachments, or access the upload inbox. Existing composer/arranger names can be selected, or a new name entered while creating a sheet. No new identity-provider role or database migration is required.
+diff --git a/docs/stakeholders.md b/docs/stakeholders.md
+index 6d5eb1d..39a3d61 100644
+--- a/docs/stakeholders.md
++++ b/docs/stakeholders.md
+@@ -859,3 +859,7 @@ Genuinely new questions surfaced while writing this section:
+ | My Parts | Meine Stimmen | Personalised, read-only view for an authenticated musician showing only sheets containing an instrumentation for an instrument they play |
+ | Event log | Zugriffsprotokoll | Write-once log of read events (downloads, exports, classification) not captured by the Envers audit trail |
+ | Composite role | — | A proposed bundle of capabilities mapped to a persona (e.g. `CONDUCTOR`), as distinct from the roles actually enforced today (`admin`, `music_librarian`; Keycloak realm roles or Pocket ID groups `sam-admin` / `sam-music-librarian`) |
++
++## Local member contribution permission
++
++All signed-in members may create a sheet and its initial PDFs. They may not change existing sheets or collections, even when they created the sheet themselves. Later corrections, additional instrument parts and deletions remain with librarians/admins.
+diff --git a/server/src/main/java/de/halbmann/sam/api/impl/SheetsResourceImpl.java b/server/src/main/java/de/halbmann/sam/api/impl/SheetsResourceImpl.java
+index b06b73d..982e7cd 100644
+--- a/server/src/main/java/de/halbmann/sam/api/impl/SheetsResourceImpl.java
++++ b/server/src/main/java/de/halbmann/sam/api/impl/SheetsResourceImpl.java
+@@ -18,6 +18,20 @@ import de.halbmann.sam.business.sheets.controller.SheetExportService;
+ import de.halbmann.sam.business.sheets.controller.SheetService;
+ import de.halbmann.sam.enrichment.controller.SheetEnrichmentService;
+ import de.halbmann.sam.security.Roles;
++import de.halbmann.sam.security.CurrentUserService;
++import de.halbmann.sam.business.documents.controller.DocumentStore;
++import de.halbmann.sam.business.documents.controller.AttachmentLinkService;
++import de.halbmann.sam.api.entity.documents.DocumentLinkRequest;
++import de.halbmann.sam.api.entity.documents.DocumentUpload;
++import de.halbmann.sam.api.entity.documents.AttachmentType;
++import jakarta.transaction.Transactional;
++import jakarta.ws.rs.ForbiddenException;
++import jakarta.ws.rs.BadRequestException;
++import jakarta.ws.rs.InternalServerErrorException;
++import java.io.InputStream;
++import java.io.IOException;
++import java.nio.file.Files;
++import java.security.NoSuchAlgorithmException;
+ import io.quarkus.security.Authenticated;
+ import jakarta.annotation.security.RolesAllowed;
+ import jakarta.enterprise.context.RequestScoped;
+@@ -41,6 +55,15 @@ public class SheetsResourceImpl implements SheetsResource {
+     @Inject
+     SheetService sheetService;
+ 
++    @Inject
++    CurrentUserService currentUser;
++
++    @Inject
++    DocumentStore documentStore;
++
++    @Inject
++    AttachmentLinkService attachmentLinkService;
++
+     @Inject
+     CoverageEvaluationService coverageEvaluationService;
+ 
+@@ -62,14 +85,41 @@ public class SheetsResourceImpl implements SheetsResource {
+     }
+ 
+     @Override
+-    @RolesAllowed({Roles.MUSIC_LIBRARIAN, Roles.ADMIN})
+     public SheetMusic add(final CreateSheetMusic sheetMusic) {
+         if (sheetMusic.getCollectionId() != null) {
++            if (!currentUser.hasRole(Roles.ADMIN) && !currentUser.hasRole(Roles.MUSIC_LIBRARIAN)) {
++                throw new ForbiddenException("Only librarians may change collections");
++            }
+             sheetCollectionService.requireVisible(sheetMusic.getCollectionId().toString());
+         }
+         return sheetService.addSheet(sheetMusic);
+     }
+ 
++    @Override
++    @Transactional
++    public SheetMusic contribute(final SheetContributionRequest request) {
++        // Validation runs before this method. The server always creates a fresh sheet ID;
++        // a caller cannot use this endpoint to attach files to somebody else's sheet.
++        SheetMusic sheet = add(request.getMetadata());
++        if (request.getFiles() != null) {
++            for (var file : request.getFiles()) {
++                try (InputStream stream = Files.newInputStream(file.uploadedFile())) {
++                    DocumentUpload upload = documentStore.save(file.fileName(), stream, null);
++                    if (!"application/pdf".equals(upload.document().mimeType())) {
++                        throw new BadRequestException("Initial attachments must be PDF files");
++                    }
++                    DocumentLinkRequest link = new DocumentLinkRequest();
++                    link.setSheetId(sheet.getId());
++                    link.setAttachmentType(AttachmentType.UNSPECIFIED);
++                    attachmentLinkService.linkDocument(upload.document().id(), link);
++                } catch (IOException | NoSuchAlgorithmException e) {
++                    throw new InternalServerErrorException("Failed to save contribution", e);
++                }
++            }
++        }
++        return sheet;
++    }
++
+     @Override
+     public SheetMusic load(final String sheetId) {
+         return sheetService.getSheet(sheetId);
+diff --git a/server/src/test/java/de/halbmann/sam/api/boundary/MemberSheetContributionTest.java b/server/src/test/java/de/halbmann/sam/api/boundary/MemberSheetContributionTest.java
+new file mode 100644
+index 0000000..458f920
+--- /dev/null
++++ b/server/src/test/java/de/halbmann/sam/api/boundary/MemberSheetContributionTest.java
+@@ -0,0 +1,96 @@
++package de.halbmann.sam.api.boundary;
++
++import static io.restassured.RestAssured.given;
++import static org.hamcrest.Matchers.*;
++
++import io.quarkus.test.junit.QuarkusTest;
++import io.quarkus.test.security.TestSecurity;
++import io.restassured.http.ContentType;
++import java.io.ByteArrayOutputStream;
++import java.io.IOException;
++import java.util.UUID;
++import org.apache.pdfbox.pdmodel.PDDocument;
++import org.apache.pdfbox.pdmodel.PDPage;
++import org.junit.jupiter.api.Test;
++
++@QuarkusTest
++class MemberSheetContributionTest {
++    private static byte[] pdf() throws IOException {
++        try (PDDocument document = new PDDocument(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
++            document.addPage(new PDPage());
++            document.save(output);
++            return output.toByteArray();
++        }
++    }
++
++    @Test
++    void anonymousCannotContribute() throws IOException {
++        given().multiPart("metadata", "{\"title\":\"Anonymous\"}", "application/json")
++                .multiPart("files", "score.pdf", pdf(), "application/pdf")
++                .post("/api/sheets/contributions").then().statusCode(401);
++    }
++
++    @Test
++    @TestSecurity(user = "member", roles = {})
++    void memberCanCreateWithoutFiles() {
++        given().contentType(ContentType.JSON).body("{\"title\":\"Member sheet\"}")
++                .post("/api/sheets").then().statusCode(200).body("id", notNullValue());
++    }
++
++    @Test
++    @TestSecurity(user = "member", roles = {})
++    void memberCanCreateWithMultiplePdfs() throws IOException {
++        String id = given().multiPart("metadata", "{\"title\":\"Member PDFs\"}", "application/json")
++                .multiPart("files", "score.pdf", pdf(), "application/pdf")
++                .multiPart("files", "part.pdf", pdf(), "application/pdf")
++                .post("/api/sheets/contributions").then().statusCode(200).extract().path("id");
++        given().get("/api/sheets/" + id + "/documents").then().statusCode(200).body("data.size()", is(2));
++    }
++
++    @Test
++    @TestSecurity(user = "member", roles = {})
++    void badFileRollsBackNewSheetAndEarlierAttachments() throws IOException {
++        String title = "Rejected contribution " + UUID.randomUUID();
++        given().multiPart("metadata", "{\"title\":\"" + title + "\"}", "application/json")
++                .multiPart("files", "valid.pdf", pdf(), "application/pdf")
++                .multiPart("files", "fake.pdf", "This is not a PDF".getBytes(), "application/pdf")
++                .post("/api/sheets/contributions").then().statusCode(400);
++        given().queryParam("title", title).get("/api/sheets").then().statusCode(200).body("totalCount", is(0));
++    }
++
++    @Test
++    @TestSecurity(user = "member", roles = {})
++    void blankTitleRejected() {
++        given().multiPart("metadata", "{\"title\":\"\"}", "application/json")
++                .post("/api/sheets/contributions").then().statusCode(400);
++    }
++
++    @Test
++    @TestSecurity(user = "member", roles = {})
++    void memberCannotChangeCollectionsThroughCreation() {
++        String metadata = "{\"title\":\"Forbidden collection\",\"collectionId\":\"" + UUID.randomUUID() + "\"}";
++        given().contentType(ContentType.JSON).body(metadata).post("/api/sheets").then().statusCode(403);
++        given().multiPart("metadata", metadata, "application/json")
++                .post("/api/sheets/contributions").then().statusCode(403);
++    }
++
++    @Test
++    @TestSecurity(user = "member", roles = {})
++    void memberCannotModifyEvenTheirOwnCreatedSheet() throws IOException {
++        String id = given().contentType(ContentType.JSON).body("{\"title\":\"Read only after creation\"}")
++                .post("/api/sheets").then().statusCode(200).extract().path("id");
++        String base = "/api/sheets/" + id;
++        given().contentType(ContentType.JSON).body("{\"title\":\"Changed\"}").put(base).then().statusCode(403);
++        given().delete(base).then().statusCode(403);
++        given().multiPart("file", "extra.pdf", pdf(), "application/pdf").post(base + "/documents").then().statusCode(403);
++        given().contentType(ContentType.JSON).body("{}").post(base + "/instrumentations").then().statusCode(403);
++        given().get(base).then().statusCode(200).body("title", is("Read only after creation"));
++    }
++
++    @Test
++    @TestSecurity(user = "member", roles = {})
++    void generalUploadInboxRemainsRestricted() throws IOException {
++        given().multiPart("file", "score.pdf", pdf(), "application/pdf").post("/api/documents").then().statusCode(403);
++        given().get("/api/documents/unlinked").then().statusCode(403);
++    }
++}
+diff --git a/ui/src/main/webui/ARCHITECTURE.md b/ui/src/main/webui/ARCHITECTURE.md
+index de0f650..aa85297 100644
+--- a/ui/src/main/webui/ARCHITECTURE.md
++++ b/ui/src/main/webui/ARCHITECTURE.md
+@@ -208,3 +208,7 @@ it at three different locations (top-level, under sheets, under instrumentations
+   An attachment's file name comes from the server or its `displayName`; it has no `filename` field.
+   The server builds document names itself ("<title> – <instrument>"), in the app language that
+   `core/locale.interceptor.ts` sends as `Accept-Language` on every `/api/` request.
++
++## Member sheet creation
++
++The `sheets/new` route inherits the app authentication guard without requiring a write role; `:id/edit` retains the role guard. The new-sheet button checks authentication. `SheetForm` accepts initial PDFs and submits them atomically with metadata; the general upload inbox remains restricted.
 diff --git a/ui/src/main/webui/public/i18n/de.json b/ui/src/main/webui/public/i18n/de.json
-index c57a9e7..d6a9cfd 100644
+index c57a9e7..6490965 100644
 --- a/ui/src/main/webui/public/i18n/de.json
 +++ b/ui/src/main/webui/public/i18n/de.json
 @@ -323,12 +323,12 @@
@@ -21,8 +305,21 @@ index c57a9e7..d6a9cfd 100644
      },
      "rightsStatuses": {
        "UNKNOWN": "Unbekannt",
+@@ -450,6 +450,12 @@
+         "scrollPrev": "Regal nach links scrollen",
+         "scrollNext": "Regal nach rechts scrollen"
+       }
++    },
++    "contribution": {
++      "files": "PDFs hinzufügen (optional)",
++      "help": "Bis zu 20 PDFs auswählen. Sie werden zusammen mit dem neuen Notenblatt gespeichert.",
++      "fileError": "Bitte höchstens 20 PDF-Dateien auswählen.",
++      "memberHelp": "Bitte alle PDFs vor dem Speichern auswählen. Spätere Änderungen und weitere Stimmen ergänzt der Notenwart. Komponist und Arrangeur können auch als neuer Name eingegeben werden."
+     }
+   },
+   "collections": {
 diff --git a/ui/src/main/webui/public/i18n/en.json b/ui/src/main/webui/public/i18n/en.json
-index 2971967..9bdcadf 100644
+index 2971967..531acc8 100644
 --- a/ui/src/main/webui/public/i18n/en.json
 +++ b/ui/src/main/webui/public/i18n/en.json
 @@ -323,12 +323,12 @@
@@ -44,11 +341,234 @@ index 2971967..9bdcadf 100644
      },
      "rightsStatuses": {
        "UNKNOWN": "Unknown",
+@@ -450,6 +450,12 @@
+         "scrollPrev": "Scroll shelf left",
+         "scrollNext": "Scroll shelf right"
+       }
++    },
++    "contribution": {
++      "files": "Add PDFs (optional)",
++      "help": "Select up to 20 PDFs. They are saved together with the new sheet.",
++      "fileError": "Please select at most 20 PDF files.",
++      "memberHelp": "Select all PDFs before saving. Ask a music librarian for later changes or additional parts. Composer and arranger may also be entered as new names."
+     }
+   },
+   "collections": {
+diff --git a/ui/src/main/webui/src/app/core/api/sheets-api.service.ts b/ui/src/main/webui/src/app/core/api/sheets-api.service.ts
+index 7cddfd5..c67674e 100644
+--- a/ui/src/main/webui/src/app/core/api/sheets-api.service.ts
++++ b/ui/src/main/webui/src/app/core/api/sheets-api.service.ts
+@@ -53,6 +53,13 @@ export class SheetsApiService {
+     return this.http.post<SheetMusic>(this.baseUrl, data);
+   }
+ 
++  contribute(data: CreateSheetMusic, files: File[]): Observable<SheetMusic> {
++    const body = new FormData();
++    body.append('metadata', new Blob([JSON.stringify(data)], { type: 'application/json' }));
++    for (const file of files) body.append('files', file, file.name);
++    return this.http.post<SheetMusic>(`${this.baseUrl}/contributions`, body);
++  }
++
+   update(id: string, data: SheetMusic): Observable<void> {
+     return this.http.put<void>(`${this.baseUrl}/${id}`, data);
+   }
+diff --git a/ui/src/main/webui/src/app/features/sheets/sheet-form-page.html b/ui/src/main/webui/src/app/features/sheets/sheet-form-page.html
+index b04ad5c..7fedc34 100644
+--- a/ui/src/main/webui/src/app/features/sheets/sheet-form-page.html
++++ b/ui/src/main/webui/src/app/features/sheets/sheet-form-page.html
+@@ -122,7 +122,7 @@
+               </div>
+             }
+           } @else {
+-            <span class="text-sm text-[var(--sam-text-muted)] italic">{{ 'sheets.detail.documentsAfterSave' | translate }}</span>
++            <span class="text-sm text-[var(--sam-text-muted)] italic">{{ 'sheets.contribution.help' | translate }}</span>
+           }
+         </p-panel>
+       </div>
+diff --git a/ui/src/main/webui/src/app/features/sheets/sheet-form.html b/ui/src/main/webui/src/app/features/sheets/sheet-form.html
+index a6ab123..603eab5 100644
+--- a/ui/src/main/webui/src/app/features/sheets/sheet-form.html
++++ b/ui/src/main/webui/src/app/features/sheets/sheet-form.html
+@@ -30,7 +30,7 @@
+             formControlName="composer"
+             [suggestions]="personSuggestions()"
+             optionLabel="name"
+-            [forceSelection]="true"
++            [forceSelection]="auth.canWrite()"
+             [dropdown]="true"
+             [showClear]="true"
+             [minLength]="0"
+@@ -41,6 +41,7 @@
+           />
+           <label for="sheet-composer">{{ 'sheets.form.composer' | translate }}</label>
+         </p-floatlabel>
++        @if (auth.canWrite()) {
+         <p-button
+           icon="pi pi-plus"
+           [rounded]="true"
+@@ -50,6 +51,7 @@
+           tooltipPosition="top"
+           (onClick)="openPersonDialog('composer')"
+         />
++        }
+       </div>
+     </div>
+     <div class="flex flex-col gap-1.5 flex-1 min-w-0">
+@@ -60,7 +62,7 @@
+             formControlName="arranger"
+             [suggestions]="personSuggestions()"
+             optionLabel="name"
+-            [forceSelection]="true"
++            [forceSelection]="auth.canWrite()"
+             [dropdown]="true"
+             [showClear]="true"
+             [minLength]="0"
+@@ -71,6 +73,7 @@
+           />
+           <label for="sheet-arranger">{{ 'sheets.form.arranger' | translate }}</label>
+         </p-floatlabel>
++        @if (auth.canWrite()) {
+         <p-button
+           icon="pi pi-plus"
+           [rounded]="true"
+@@ -80,6 +83,7 @@
+           tooltipPosition="top"
+           (onClick)="openPersonDialog('arranger')"
+         />
++        }
+       </div>
+     </div>
+   </div>
+@@ -325,7 +329,7 @@
+   </div>
+ 
+   <!-- Add to collection (create only) -->
+-  @if (!isEdit) {
++  @if (!isEdit && auth.canWrite()) {
+     <div class="flex gap-4">
+       <div class="flex flex-col gap-1.5 flex-1 min-w-0">
+         <div class="grid items-center gap-2 [grid-template-columns:1fr_2rem]">
+@@ -521,6 +525,21 @@
+     </div>
+   </div>
+ 
++  @if (!isEdit) {
++    <div class="flex flex-col gap-2 min-w-0" data-testid="initial-pdfs">
++      <label for="initial-pdfs">{{ 'sheets.contribution.files' | translate }}</label>
++      <input id="initial-pdfs" type="file" accept="application/pdf,.pdf" multiple
++        class="max-w-full" [disabled]="saving" (change)="onInitialFiles($event)" />
++      <p class="text-sm">{{ 'sheets.contribution.help' | translate }}</p>
++      @if (fileError()) {
++        <p role="alert" class="text-red-600">{{ 'sheets.contribution.fileError' | translate }}</p>
++      }
++      @if (!auth.canWrite()) {
++        <p class="text-sm">{{ 'sheets.contribution.memberHelp' | translate }}</p>
++      }
++    </div>
++  }
++
+   <div class="flex justify-end gap-2 pt-4 mt-2 border-t border-[var(--sam-border)]">
+     <p-button
+       [label]="t.t('sheets.cancel')"
+@@ -531,7 +550,7 @@
+     <p-button
+       [label]="t.t('sheets.save')"
+       type="submit"
+-      [disabled]="form.invalid || saving"
++      [disabled]="form.invalid || saving || fileError()"
+       [loading]="saving"
+     />
+   </div>
 diff --git a/ui/src/main/webui/src/app/features/sheets/sheet-form.spec.ts b/ui/src/main/webui/src/app/features/sheets/sheet-form.spec.ts
-index 524fbf0..ac32611 100644
+index 524fbf0..a0a811d 100644
 --- a/ui/src/main/webui/src/app/features/sheets/sheet-form.spec.ts
 +++ b/ui/src/main/webui/src/app/features/sheets/sheet-form.spec.ts
-@@ -100,6 +100,31 @@ describe('SheetForm', () => {
+@@ -5,6 +5,9 @@ import { of } from 'rxjs';
+ 
+ import { MessageService } from '@openng/optimus-ui/api';
+ 
++import { provideAuthStub } from '../../core/auth/auth.testing';
++import { AuthService } from '../../core/auth/auth.service';
++import { signal } from '@angular/core';
+ import { SheetForm } from './sheet-form';
+ import { SheetsApiService, PersonsApiService, CollectionsApiService } from '../../core/api';
+ import { TranslationService } from '../../core/translation.service';
+@@ -26,12 +29,13 @@ describe('SheetForm', () => {
+   let component: SheetForm;
+   let personsApi: { find: ReturnType<typeof vi.fn> };
+   let collectionsApi: { find: ReturnType<typeof vi.fn> };
+-  let sheetsApi: { create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
++  let sheetsApi: { contribute: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+ 
+   beforeEach(async () => {
+     personsApi = { find: vi.fn().mockReturnValue(paginatedOf([])) };
+     collectionsApi = { find: vi.fn().mockReturnValue(paginatedOf([])) };
+     sheetsApi = {
++      contribute: vi.fn().mockReturnValue(of(makeSheet())),
+       create: vi.fn().mockReturnValue(of(makeSheet())),
+       update: vi.fn().mockReturnValue(of(undefined)),
+     };
+@@ -47,6 +51,7 @@ describe('SheetForm', () => {
+         imports: [SheetForm],
+         providers: [
+           provideNoopAnimations(),
++          provideAuthStub(),
+           MessageService,
+           { provide: SheetsApiService, useValue: sheetsApi },
+           { provide: PersonsApiService, useValue: personsApi },
+@@ -64,6 +69,42 @@ describe('SheetForm', () => {
+     fixture.detectChanges();
+   });
+ 
++  it('submits selected PDFs together with the new sheet', () => {
++    component.form.patchValue({ title: 'Member contribution' });
++    const file = new File(['pdf'], 'score.pdf', { type: 'application/pdf' });
++    (component as any).onInitialFiles({ target: { files: [file] } });
++    component.buildSaveRequest().subscribe();
++    expect(sheetsApi.contribute).toHaveBeenCalledWith(expect.objectContaining({ title: 'Member contribution' }), [file]);
++    expect(sheetsApi.create).not.toHaveBeenCalled();
++  });
++
++  it('rejects non-PDF selections before submitting', () => {
++    component.form.patchValue({ title: 'Bad upload' });
++    (component as any).onInitialFiles({ target: { files: [new File(['x'], 'score.exe')] } });
++    component.submit();
++    expect((component as any).fileError()).toBe(true);
++    expect(sheetsApi.create).not.toHaveBeenCalled();
++    expect(sheetsApi.contribute).not.toHaveBeenCalled();
++  });
++
++  it('rejects more than 20 PDFs and allows correcting the selection', () => {
++    const file = new File(['pdf'], 'score.pdf');
++    (component as any).onInitialFiles({ target: { files: Array(21).fill(file) } });
++    expect((component as any).fileError()).toBe(true);
++    (component as any).onInitialFiles({ target: { files: [file] } });
++    expect((component as any).fileError()).toBe(false);
++  });
++
++  it('does not attach a member contribution to an existing collection', () => {
++    const auth = TestBed.inject(AuthService);
++    (auth as any).canWrite = signal(false);
++    component.form.patchValue({ title: 'Member', collectionId: 'existing-collection', composer: 'New Composer' });
++    component.buildSaveRequest().subscribe();
++    expect(sheetsApi.create).toHaveBeenCalledWith(expect.objectContaining({
++      title: 'Member', collectionId: undefined, composer: { id: undefined, name: 'New Composer' },
++    }));
++  });
++
+   // ── isEdit ─────────────────────────────────────────────
+ 
+   it('isEdit is false when no sheet is provided', () => {
+@@ -89,7 +130,7 @@ describe('SheetForm', () => {
+   it('patchFormValues maps the composer person', () => {
+     const sheet = makeSheet({ composer: makePerson('m1', 'Bach') });
+     (component as any).patchFormValues(sheet);
+-    expect(component.form.controls.composer.value?.id).toBe('m1');
++    expect((component.form.controls.composer.value as Person)?.id).toBe('m1');
+   });
+ 
+   it('patchFormValues sets composer to null when no composer', () => {
+@@ -100,6 +141,31 @@ describe('SheetForm', () => {
  
    // ── person search ────────────────────────────────────
  
@@ -80,11 +600,65 @@ index 524fbf0..ac32611 100644
    it('onPersonSearch asks the server for matching persons', () => {
      personsApi.find.mockReturnValue(paginatedOf([makePerson('m1', 'Brahms')]));
  
+@@ -117,7 +183,7 @@ describe('SheetForm', () => {
+ 
+     component.onPersonCreated(newPerson);
+ 
+-    expect(component.form.controls.composer.value?.id).toBe('m5');
++    expect((component.form.controls.composer.value as Person)?.id).toBe('m5');
+     expect((component as any).showPersonDialog).toBe(false);
+   });
+ 
+@@ -127,7 +193,7 @@ describe('SheetForm', () => {
+ 
+     component.onPersonCreated(newPerson);
+ 
+-    expect(component.form.controls.arranger.value?.id).toBe('m6');
++    expect((component.form.controls.arranger.value as Person)?.id).toBe('m6');
+     expect(component.form.controls.composer.value).toBeNull();
+     expect((component as any).showPersonDialog).toBe(false);
+   });
+@@ -146,3 +212,12 @@ describe('SheetForm', () => {
+     expect((component as any).showPersonDialog).toBe(true);
+   });
+ });
++
++
++describe('Member sheet contributions', () => {
++  it('exposes creation but keeps the edit route guarded', async () => {
++    const { SHEETS_ROUTES } = await import('./sheets.routes');
++    expect(SHEETS_ROUTES.find((r) => r.path === 'new')?.canMatch).toBeUndefined();
++    expect(SHEETS_ROUTES.find((r) => r.path === ':id/edit')?.canMatch?.length).toBe(1);
++  });
++});
 diff --git a/ui/src/main/webui/src/app/features/sheets/sheet-form.ts b/ui/src/main/webui/src/app/features/sheets/sheet-form.ts
-index 381f1c4..9fd4e20 100644
+index 381f1c4..a7723d0 100644
 --- a/ui/src/main/webui/src/app/features/sheets/sheet-form.ts
 +++ b/ui/src/main/webui/src/app/features/sheets/sheet-form.ts
-@@ -49,7 +49,10 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
+@@ -1,3 +1,4 @@
++import { AuthService } from '../../core/auth/auth.service';
+ import { Component, computed, inject, Input, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
+ import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+ import { FloatLabel } from '@openng/optimus-ui/floatlabel';
+@@ -27,6 +28,17 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+   templateUrl: './sheet-form.html',
+ })
+ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnInit {
++  protected readonly auth = inject(AuthService);
++  protected readonly initialFiles = signal<File[]>([]);
++  protected readonly fileError = signal(false);
++
++  protected onInitialFiles(event: Event): void {
++    const input = event.target as HTMLInputElement;
++    const files = Array.from(input.files ?? []);
++    this.fileError.set(files.length > 20 || files.some((file) => !file.name.toLowerCase().endsWith('.pdf')));
++    this.initialFiles.set(this.fileError() ? [] : files);
++  }
++
+   private readonly api = inject(SheetsApiService);
+   private readonly personsApi = inject(PersonsApiService);
+   private readonly collectionsApi = inject(CollectionsApiService);
+@@ -49,7 +61,10 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
    );
  
    protected readonly difficultyOptions = computed(() =>
@@ -96,7 +670,27 @@ index 381f1c4..9fd4e20 100644
    );
  
    protected readonly rightsStatusOptions = computed(() =>
-@@ -117,7 +120,7 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
+@@ -67,8 +82,8 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
+   readonly form = new FormGroup({
+     title: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+     subtitle: new FormControl('', { nonNullable: true }),
+-    composer: new FormControl<Person | null>(null),
+-    arranger: new FormControl<Person | null>(null),
++    composer: new FormControl<Person | string | null>(null),
++    arranger: new FormControl<Person | string | null>(null),
+     genre: new FormControl<Genre | null>(null),
+     style: new FormControl<Style | null>(null),
+     yearOfComposition: new FormControl<number | null>(null),
+@@ -97,7 +112,7 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
+   getEntity = () => this.sheet;
+ 
+   ngOnInit(): void {
+-    if (!this.isEdit) {
++    if (!this.isEdit && this.auth.canWrite()) {
+       this.collectionsApi.find({ size: FETCH_ALL_SIZE })
+         .pipe(takeUntilDestroyed(this.destroyRef))
+         .subscribe((res) => {
+@@ -117,7 +132,7 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
        style: s.style ?? null,
        yearOfComposition: s.yearOfComposition ?? null,
        publisher: s.publisher ?? '',
@@ -105,3 +699,68 @@ index 381f1c4..9fd4e20 100644
        durationMinutes: minutes,
        durationSeconds: seconds,
        tempo: s.tempo ?? null,
+@@ -161,10 +176,17 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
+     this.showPersonDialog = false;
+   }
+ 
++  protected override onSave(): void {
++    if (this.fileError()) return;
++    super.onSave();
++  }
++
+   buildSaveRequest(): Observable<SheetMusic> {
+     const raw = this.form.getRawValue();
+-    const composer = raw.composer;
+-    const arranger = raw.arranger;
++    const asPerson = (value: Person | string | null): Person | null =>
++      typeof value === 'string' ? (value.trim() ? { name: value.trim() } as Person : null) : value;
++    const composer = asPerson(raw.composer);
++    const arranger = asPerson(raw.arranger);
+ 
+     const payload: CreateSheetMusic = convertEmptyStringsToNull({
+       title: raw.title,
+@@ -192,14 +214,16 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
+       additionalNotes: raw.additionalNotes,
+       source: raw.source,
+       tags: raw.tags.length > 0 ? raw.tags : undefined,
+-      collectionId: !this.isEdit && raw.collectionId ? raw.collectionId : undefined,
++      collectionId: !this.isEdit && this.auth.canWrite() && raw.collectionId ? raw.collectionId : undefined,
+     });
+ 
+     return this.isEdit
+       ? this.api.update(this.sheet!.id!, { ...payload, id: this.sheet!.id } as SheetMusic).pipe(
+           map(() => ({ ...payload, id: this.sheet!.id }) as SheetMusic),
+         )
+-      : this.api.create(payload);
++      : this.initialFiles().length > 0
++        ? this.api.contribute(payload, this.initialFiles())
++        : this.api.create(payload);
+   }
+ }
+ 
+diff --git a/ui/src/main/webui/src/app/features/sheets/sheets.html b/ui/src/main/webui/src/app/features/sheets/sheets.html
+index 1da469f..d337840 100644
+--- a/ui/src/main/webui/src/app/features/sheets/sheets.html
++++ b/ui/src/main/webui/src/app/features/sheets/sheets.html
+@@ -65,7 +65,7 @@
+             <i [class]="item.icon"></i>
+           </ng-template>
+         </p-selectbutton>
+-        @if (auth.canWrite()) {
++        @if (auth.isAuthenticated()) {
+           <p-button
+             data-testid="btn-new-sheet"
+             icon="pi pi-plus"
+diff --git a/ui/src/main/webui/src/app/features/sheets/sheets.routes.ts b/ui/src/main/webui/src/app/features/sheets/sheets.routes.ts
+index ce5f748..72f8a64 100644
+--- a/ui/src/main/webui/src/app/features/sheets/sheets.routes.ts
++++ b/ui/src/main/webui/src/app/features/sheets/sheets.routes.ts
+@@ -7,7 +7,7 @@ import { SheetDetailPage } from './sheet-detail-page';
+ 
+ export const SHEETS_ROUTES: Routes = [
+   { path: '', component: Sheets },
+-  { path: 'new', component: SheetFormPage, canMatch: [roleGuard(AREA_ROLES.sheetForms)] },
++  { path: 'new', component: SheetFormPage },
+   { path: ':id', component: SheetDetailPage },
+   { path: ':id/edit', component: SheetFormPage, canMatch: [roleGuard(AREA_ROLES.sheetForms)] },
+ ];

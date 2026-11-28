@@ -1,4 +1,4 @@
-name: Build and publish SAM UI
+name: Build and publish SAM with member contributions
 
 on:
   push:
@@ -16,7 +16,89 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: sh scripts/prepare-source.sh
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version: '25'
+          distribution: temurin
+          cache: maven
+          cache-dependency-path: upstream/**/pom.xml
+      - name: Format Java and run backend tests
+        working-directory: upstream
+        run: |
+          ./mvnw -B spotless:apply -pl api,server
+          ./mvnw -B test -pl server -am
+      - name: Package corresponding source
+        run: |
+          tar --exclude=.git --exclude=target -czf sam-source.tar.gz -C upstream .
+          mkdir -p upstream/server/src/main/jib/usr/share/sam
+          mv sam-source.tar.gz upstream/server/src/main/jib/usr/share/sam/source.tar.gz
+          cp upstream/LICENSE upstream/server/src/main/jib/usr/share/sam/LICENSE
+      - name: Build and publish server
+        if: github.event_name != 'pull_request'
+        working-directory: upstream
+        env:
+          QUARKUS_CONTAINER_IMAGE_USERNAME: ${{ github.actor }}
+          QUARKUS_CONTAINER_IMAGE_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          REVISION: ${{ github.sha }}
+        run: |
+          ./mvnw -B package -pl server -am -DskipTests \
+            -Dquarkus.container-image.build=true \
+            -Dquarkus.container-image.push=true \
+            -Dquarkus.container-image.group="$OWNER" \
+            -Dquarkus.container-image.name=sam-ui-abcde-server \
+            -Dquarkus.container-image.tag=members \
+            -Dquarkus.container-image.additional-tags="sha-$REVISION" \
+            -Dquarkus.container-image.labels.\"org.opencontainers.image.source\"="https://github.com/$OWNER/sam-ui-abcde" \
+            -Dquarkus.container-image.labels.\"org.opencontainers.image.licenses\"=EUPL-1.2 \
+            -Dquarkus.jib.platforms=linux/amd64,linux/arm64
+      - name: Preserve backend reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: backend-test-reports
+          path: upstream/**/target/surefire-reports/
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - run: sh scripts/prepare-source.sh
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - name: Build actual form with a member identity and mocked API
+        working-directory: upstream/ui/src/main/webui
+        run: |
+          npm ci
+          npm test -- --watch=false
+          cp ../../../../../verification/form-main.ts src/member-verify-main.ts
+          npx ng build --configuration=development --browser=src/member-verify-main.ts --output-path=../../../../target/member-browser
+      - name: Exercise form in Chromium on desktop and mobile
+        working-directory: verification
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test
+      - name: Preserve screenshots and traces
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: member-browser-checks
+          path: verification/test-results/
+
   build:
+    needs: [server, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -49,7 +131,7 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=members,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=sha,format=long
       - name: Publish amd64 and arm64 images
