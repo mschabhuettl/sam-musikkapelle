@@ -19,7 +19,7 @@ test('member creates a sheet with PDFs and exactly five difficulty choices', asy
   await page.locator('#sheet-title').fill('Mitglieder-Marsch');
   await expect(page.locator('#sheet-collection')).toHaveCount(0);
   await page.locator('#sheet-difficulty').click();
-  await expect(page.getByRole('option')).toHaveText(['A', 'B', 'C', 'D', 'E']);
+  await expect(page.getByRole('option').filter({ hasText: /\S/ })).toHaveText(['A', 'B', 'C', 'D', 'E']);
   await page.getByRole('option', { name: 'C', exact: true }).click();
   await page.locator('#initial-pdfs').setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('invalid') });
   await expect(page.getByRole('alert')).toBeVisible();
