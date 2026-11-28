@@ -55,10 +55,10 @@ jobs:
             -Dquarkus.container-image.build=true \
             -Dquarkus.container-image.push=true \
             -Dquarkus.container-image.group="$OWNER" \
-            -Dquarkus.container-image.name=sam-ui-abcde-server \
-            -Dquarkus.container-image.tag=members \
+            -Dquarkus.container-image.name=sam-musikkapelle-server \
+            -Dquarkus.container-image.tag=latest \
             -Dquarkus.container-image.additional-tags="sha-$REVISION" \
-            -Dquarkus.container-image.labels.\"org.opencontainers.image.source\"="https://github.com/$OWNER/sam-ui-abcde" \
+            -Dquarkus.container-image.labels.\"org.opencontainers.image.source\"="https://github.com/${{ github.repository }}" \
             -Dquarkus.container-image.labels.\"org.opencontainers.image.licenses\"=EUPL-1.2 \
             -Dquarkus.jib.platforms=linux/amd64,linux/arm64
       - name: Preserve backend reports
@@ -113,11 +113,11 @@ jobs:
           context: .
           platforms: linux/amd64
           load: true
-          tags: sam-ui-abcde:test
+          tags: sam-musikkapelle-ui:test
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Smoke-test the running container
-        run: sh scripts/smoke-test.sh sam-ui-abcde:test
+        run: sh scripts/smoke-test.sh sam-musikkapelle-ui:test
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -129,9 +129,9 @@ jobs:
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ghcr.io/${{ github.repository_owner }}/sam-musikkapelle-ui
           tags: |
-            type=raw,value=members,enable={{is_default_branch}}
+            type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}
             type=sha,format=long
       - name: Publish amd64 and arm64 images
@@ -149,7 +149,7 @@ jobs:
       - name: Write image digest
         if: github.event_name != 'pull_request'
         env:
-          IMAGE: ghcr.io/${{ github.repository }}
+          IMAGE: ghcr.io/${{ github.repository_owner }}/sam-musikkapelle-ui
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
           printf 'Image for deployment: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"

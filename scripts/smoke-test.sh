@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-image=${1:-sam-ui-abcde:test}
+image=${1:-sam-musikkapelle-ui:test}
 container=$(docker run -d --rm -p 127.0.0.1::8080 "$image" caddy file-server --root /srv --listen :8080)
 trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
 port=$(docker port "$container" 8080/tcp | sed 's/.*://')

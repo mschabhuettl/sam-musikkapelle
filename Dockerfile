@@ -22,8 +22,8 @@ COPY --from=build /source/ui/src/main/webui/dist/sam/browser /srv
 COPY --from=build /source/docker/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /sam-source.tar.gz /usr/share/sam/source.tar.gz
 COPY --from=build /source/LICENSE /usr/share/sam/LICENSE
-LABEL org.opencontainers.image.title="SAM UI A–E" \
-      org.opencontainers.image.description="SAM frontend with exactly five selectable difficulty levels A to E" \
-      org.opencontainers.image.source="https://github.com/mschabhuettl/sam-ui-abcde" \
+LABEL org.opencontainers.image.title="SAM Musikkapelle UI" \
+      org.opencontainers.image.description="SAM frontend with A–E difficulty levels and sheet contributions for all members" \
+      org.opencontainers.image.source="https://github.com/mschabhuettl/sam-musikkapelle" \
       org.opencontainers.image.licenses="EUPL-1.2"
 EXPOSE 80 443
