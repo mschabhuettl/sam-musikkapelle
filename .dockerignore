@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!UPSTREAM_COMMIT
+!patches/
+!patches/**
+!scripts/
+!scripts/**

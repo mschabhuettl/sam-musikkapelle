@@ -1,0 +1,107 @@
+diff --git a/ui/src/main/webui/public/i18n/de.json b/ui/src/main/webui/public/i18n/de.json
+index c57a9e7..d6a9cfd 100644
+--- a/ui/src/main/webui/public/i18n/de.json
++++ b/ui/src/main/webui/public/i18n/de.json
+@@ -323,12 +323,12 @@
+       "EXPERIMENTAL": "Experimentell"
+     },
+     "difficultyLevels": {
+-      "VERY_EASY": "Sehr leicht",
+-      "EASY": "Leicht",
+-      "MEDIUM": "Mittel",
+-      "ADVANCED": "Fortgeschritten",
+-      "DIFFICULT": "Schwierig",
+-      "VERY_DIFFICULT": "Sehr schwierig"
++      "VERY_EASY": "A",
++      "EASY": "A",
++      "MEDIUM": "B",
++      "ADVANCED": "C",
++      "DIFFICULT": "D",
++      "VERY_DIFFICULT": "E"
+     },
+     "rightsStatuses": {
+       "UNKNOWN": "Unbekannt",
+diff --git a/ui/src/main/webui/public/i18n/en.json b/ui/src/main/webui/public/i18n/en.json
+index 2971967..9bdcadf 100644
+--- a/ui/src/main/webui/public/i18n/en.json
++++ b/ui/src/main/webui/public/i18n/en.json
+@@ -323,12 +323,12 @@
+       "EXPERIMENTAL": "Experimental"
+     },
+     "difficultyLevels": {
+-      "VERY_EASY": "Very Easy",
+-      "EASY": "Easy",
+-      "MEDIUM": "Medium",
+-      "ADVANCED": "Advanced",
+-      "DIFFICULT": "Difficult",
+-      "VERY_DIFFICULT": "Very Difficult"
++      "VERY_EASY": "A",
++      "EASY": "A",
++      "MEDIUM": "B",
++      "ADVANCED": "C",
++      "DIFFICULT": "D",
++      "VERY_DIFFICULT": "E"
+     },
+     "rightsStatuses": {
+       "UNKNOWN": "Unknown",
+diff --git a/ui/src/main/webui/src/app/features/sheets/sheet-form.spec.ts b/ui/src/main/webui/src/app/features/sheets/sheet-form.spec.ts
+index 524fbf0..ac32611 100644
+--- a/ui/src/main/webui/src/app/features/sheets/sheet-form.spec.ts
++++ b/ui/src/main/webui/src/app/features/sheets/sheet-form.spec.ts
+@@ -100,6 +100,31 @@ describe('SheetForm', () => {
+ 
+   // ── person search ────────────────────────────────────
+ 
++  it('offers exactly five distinct grades without shifting the API values', () => {
++    expect((component as any).difficultyOptions().map((o: any) => o.value)).toEqual([2, 3, 4, 5, 6]);
++  });
++
++  it('opens a legacy very-easy sheet with A selected and saves the canonical A value', () => {
++    component.sheet = makeSheet({ difficultyLevel: 1 });
++    component.patchFormValues(component.sheet);
++    expect(component.form.controls.difficultyLevel.value).toBe(2);
++    component.buildSaveRequest().subscribe();
++    expect(sheetsApi.update).toHaveBeenCalledWith('s1', expect.objectContaining({ difficultyLevel: 2 }));
++  });
++
++  it.each([2, 3, 4, 5, 6])('preserves existing grade %s when editing a title', (grade) => {
++    component.sheet = makeSheet({ difficultyLevel: grade });
++    component.patchFormValues(component.sheet);
++    component.form.controls.title.setValue('Updated title');
++    component.buildSaveRequest().subscribe();
++    expect(sheetsApi.update).toHaveBeenCalledWith('s1', expect.objectContaining({ difficultyLevel: grade }));
++  });
++
++  it('leaves an unclassified sheet unclassified', () => {
++    component.patchFormValues(makeSheet());
++    expect(component.form.controls.difficultyLevel.value).toBeNull();
++  });
++
+   it('onPersonSearch asks the server for matching persons', () => {
+     personsApi.find.mockReturnValue(paginatedOf([makePerson('m1', 'Brahms')]));
+ 
+diff --git a/ui/src/main/webui/src/app/features/sheets/sheet-form.ts b/ui/src/main/webui/src/app/features/sheets/sheet-form.ts
+index 381f1c4..9fd4e20 100644
+--- a/ui/src/main/webui/src/app/features/sheets/sheet-form.ts
++++ b/ui/src/main/webui/src/app/features/sheets/sheet-form.ts
+@@ -49,7 +49,10 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
+   );
+ 
+   protected readonly difficultyOptions = computed(() =>
+-    DIFFICULTY_LEVELS.map((key, i) => ({ label: this.t.t(`sheets.difficultyLevels.${key}`), value: i + 1 })),
++    // Keep the original API grades: A=2, B=3, C=4, D=5, E=6.
++    // Grade 1 is a legacy A and must not create a second selectable A.
++    DIFFICULTY_LEVELS.map((key, i) => ({ label: this.t.t(`sheets.difficultyLevels.${key}`), value: i + 1 }))
++      .filter((option) => option.value !== 1),
+   );
+ 
+   protected readonly rightsStatusOptions = computed(() =>
+@@ -117,7 +120,7 @@ export class SheetForm extends BaseForm<SheetMusic, SheetMusic> implements OnIni
+       style: s.style ?? null,
+       yearOfComposition: s.yearOfComposition ?? null,
+       publisher: s.publisher ?? '',
+-      difficultyLevel: s.difficultyLevel ?? null,
++      difficultyLevel: s.difficultyLevel === 1 ? 2 : (s.difficultyLevel ?? null),
+       durationMinutes: minutes,
+       durationSeconds: seconds,
+       tempo: s.tempo ?? null,
