@@ -168,6 +168,19 @@ index b06b73d..982e7cd 100644
      @Override
      public SheetMusic load(final String sheetId) {
          return sheetService.getSheet(sheetId);
+diff --git a/server/src/main/java/de/halbmann/sam/business/sheets/entity/SheetMusicEntity.java b/server/src/main/java/de/halbmann/sam/business/sheets/entity/SheetMusicEntity.java
+index ba90831..72a98b6 100644
+--- a/server/src/main/java/de/halbmann/sam/business/sheets/entity/SheetMusicEntity.java
++++ b/server/src/main/java/de/halbmann/sam/business/sheets/entity/SheetMusicEntity.java
+@@ -198,7 +198,7 @@ public class SheetMusicEntity extends AbstractEntity {
+      * Metadata of the sheet music files (including location, mime-type, fileSize, ...)
+      */
+     @OneToMany(fetch = FetchType.LAZY)
+-    Set<AttachmentEntity> attachments;
++    Set<AttachmentEntity> attachments = new HashSet<>();
+ 
+     @Embedded
+     FingerprintEntity fingerprint;
 diff --git a/server/src/test/java/de/halbmann/sam/api/boundary/MemberSheetContributionTest.java b/server/src/test/java/de/halbmann/sam/api/boundary/MemberSheetContributionTest.java
 new file mode 100644
 index 0000000..458f920
@@ -270,6 +283,18 @@ index 0000000..458f920
 +        given().get("/api/documents/unlinked").then().statusCode(403);
 +    }
 +}
+diff --git a/server/src/test/java/de/halbmann/sam/api/boundary/RoleEnforcementTest.java b/server/src/test/java/de/halbmann/sam/api/boundary/RoleEnforcementTest.java
+index cb32df1..be17138 100644
+--- a/server/src/test/java/de/halbmann/sam/api/boundary/RoleEnforcementTest.java
++++ b/server/src/test/java/de/halbmann/sam/api/boundary/RoleEnforcementTest.java
+@@ -30,7 +30,6 @@ class RoleEnforcementTest {
+     /** music_librarian or admin. */
+     static Stream<String> writeEndpoints() {
+         return Stream.of(
+-                "POST /api/sheets",
+                 "PUT " + SHEET,
+                 "DELETE " + SHEET,
+                 "POST " + SHEET + "/tags",
 diff --git a/ui/src/main/webui/ARCHITECTURE.md b/ui/src/main/webui/ARCHITECTURE.md
 index de0f650..aa85297 100644
 --- a/ui/src/main/webui/ARCHITECTURE.md
