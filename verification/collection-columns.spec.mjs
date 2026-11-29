@@ -31,7 +31,10 @@ for (const canWrite of [false, true]) {
       'Filmmusik', 'Moderne', '1995', '5', 'Notenblatt', ...(canWrite ? [''] : []),
     ]);
     const empty = page.getByTestId('collection-item-row-empty-item');
-    await expect(empty.locator('td').filter({ hasText: /^—$/ })).toHaveCount(7);
+    await expect(empty.locator('td')).toHaveText([
+      ...(canWrite ? [''] : []), '2', /Ohne Angaben\s*K2/,
+      '—', '—', '—', '—', '—', '—', '—', 'Notenblatt', ...(canWrite ? [''] : []),
+    ]);
     await expect(page.getByTestId('text-content-text-item')).toHaveText('Kurze Pause');
     await expect(page.getByTestId('btn-edit-item-sheet-item')).toHaveCount(canWrite ? 1 : 0);
     await row.getByRole('cell', { name: '5', exact: true }).scrollIntoViewIfNeeded();

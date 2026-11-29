@@ -709,9 +709,20 @@ index 7cddfd5..c67674e 100644
      return this.http.put<void>(`${this.baseUrl}/${id}`, data);
    }
 diff --git a/ui/src/main/webui/src/app/features/collections/collection-sheets.html b/ui/src/main/webui/src/app/features/collections/collection-sheets.html
-index 76f843c..a7bb87a 100644
+index 76f843c..5f115e3 100644
 --- a/ui/src/main/webui/src/app/features/collections/collection-sheets.html
 +++ b/ui/src/main/webui/src/app/features/collections/collection-sheets.html
+@@ -1,8 +1,8 @@
+ <!-- ── Collection items table ─────────────────────────────── -->
+ <div class="flex flex-col gap-3" data-testid="collection-items">
+-  <div class="flex items-center justify-between">
++  <div class="flex flex-wrap items-center justify-between gap-3">
+     <h2 class="m-0 text-xl font-semibold text-[var(--sam-text)]">{{ 'collections.items.title' | translate }}</h2>
+-    <div class="flex gap-2">
++    <div class="flex flex-wrap gap-2">
+       <p-button
+         data-testid="btn-my-parts-filter"
+         icon="pi pi-user"
 @@ -51,6 +51,7 @@
      [value]="items()"
      [loading]="loading()"
