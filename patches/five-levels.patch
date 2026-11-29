@@ -15,6 +15,39 @@ index afbec93..2ba63b7 100644
      /**
       * Loads a specific sheet music by its ID.
       *
+diff --git a/api/src/main/java/de/halbmann/sam/api/entity/collections/CollectionItem.java b/api/src/main/java/de/halbmann/sam/api/entity/collections/CollectionItem.java
+index 115219c..311d1db 100644
+--- a/api/src/main/java/de/halbmann/sam/api/entity/collections/CollectionItem.java
++++ b/api/src/main/java/de/halbmann/sam/api/entity/collections/CollectionItem.java
+@@ -1,6 +1,9 @@
+ package de.halbmann.sam.api.entity.collections;
+ 
+ import de.halbmann.sam.api.entity.documents.Attachment;
++import de.halbmann.sam.api.entity.persons.Person;
++import de.halbmann.sam.api.entity.sheets.DifficultyJsonbAdapter;
++import de.halbmann.sam.api.entity.sheets.DifficultyLevel;
+ import de.halbmann.sam.api.entity.sheets.DurationJsonbAdapter;
+ import de.halbmann.sam.api.entity.sheets.Genre;
+ import de.halbmann.sam.api.entity.sheets.Style;
+@@ -38,6 +41,18 @@ public class CollectionItem {
+     UUID sheetId;
+     String title;
+     String subtitle;
++    Person composer;
++    Person arranger;
++
++    @JsonbTypeAdapter(DifficultyJsonbAdapter.class)
++    DifficultyLevel difficultyLevel;
++
++    Integer yearOfComposition;
++
++    /** Attachment totals in the items listing; includes every part, as in the sheet catalogue. */
++    Long sheetAttachmentCount;
++    Long instrumentationAttachmentCount;
++
+     Genre genre;
+     Style style;
+ 
 diff --git a/api/src/main/java/de/halbmann/sam/api/entity/sheets/SheetContributionRequest.java b/api/src/main/java/de/halbmann/sam/api/entity/sheets/SheetContributionRequest.java
 new file mode 100644
 index 0000000..ee0d421
@@ -168,6 +201,128 @@ index b06b73d..982e7cd 100644
      @Override
      public SheetMusic load(final String sheetId) {
          return sheetService.getSheet(sheetId);
+diff --git a/server/src/main/java/de/halbmann/sam/business/collections/boundary/CollectionItemRepository.java b/server/src/main/java/de/halbmann/sam/business/collections/boundary/CollectionItemRepository.java
+index 698111e..6fe804a 100644
+--- a/server/src/main/java/de/halbmann/sam/business/collections/boundary/CollectionItemRepository.java
++++ b/server/src/main/java/de/halbmann/sam/business/collections/boundary/CollectionItemRepository.java
+@@ -3,12 +3,43 @@ package de.halbmann.sam.business.collections.boundary;
+ import de.halbmann.sam.business.collections.entity.CollectionItemEntity;
+ import io.quarkus.hibernate.orm.panache.PanacheRepositoryBase;
+ import jakarta.enterprise.context.ApplicationScoped;
++import java.util.HashMap;
++import java.util.Map;
+ import java.util.Optional;
++import java.util.Set;
+ import java.util.UUID;
+ 
+ @ApplicationScoped
+ public class CollectionItemRepository implements PanacheRepositoryBase<CollectionItemEntity, UUID> {
+ 
++    /** Two aggregate queries for the whole list, without loading each part's attachment collection. */
++    public Map<UUID, Long> sheetAttachmentCounts(Set<UUID> sheetIds) {
++        return attachmentCounts(
++                "SELECT sheet.id, COUNT(attachment) FROM SheetMusicEntity sheet"
++                        + " JOIN sheet.attachments attachment WHERE sheet.id IN :sheetIds GROUP BY sheet.id",
++                sheetIds);
++    }
++
++    public Map<UUID, Long> instrumentationAttachmentCounts(Set<UUID> sheetIds) {
++        return attachmentCounts(
++                "SELECT part.sheet.id, COUNT(attachment) FROM InstrumentationEntity part"
++                        + " JOIN part.attachments attachment WHERE part.sheet.id IN :sheetIds GROUP BY part.sheet.id",
++                sheetIds);
++    }
++
++    private Map<UUID, Long> attachmentCounts(String query, Set<UUID> sheetIds) {
++        if (sheetIds.isEmpty()) {
++            return Map.of();
++        }
++        Map<UUID, Long> counts = new HashMap<>();
++        getEntityManager()
++                .createQuery(query, Object[].class)
++                .setParameter("sheetIds", sheetIds)
++                .getResultList()
++                .forEach(row -> counts.put((UUID) row[0], (Long) row[1]));
++        return counts;
++    }
++
+     /** The item, if it belongs to this collection. */
+     public Optional<CollectionItemEntity> findInCollection(UUID collectionId, UUID itemId) {
+         return getEntityManager()
+diff --git a/server/src/main/java/de/halbmann/sam/business/collections/controller/CollectionItemMapper.java b/server/src/main/java/de/halbmann/sam/business/collections/controller/CollectionItemMapper.java
+index 9c5e1c1..5937f4c 100644
+--- a/server/src/main/java/de/halbmann/sam/business/collections/controller/CollectionItemMapper.java
++++ b/server/src/main/java/de/halbmann/sam/business/collections/controller/CollectionItemMapper.java
+@@ -6,12 +6,13 @@ import de.halbmann.sam.business.collections.entity.CollectionItemEntity;
+ import de.halbmann.sam.business.collections.entity.SheetCollectionItemEntity;
+ import de.halbmann.sam.business.collections.entity.TextCollectionItemEntity;
+ import de.halbmann.sam.business.documents.controller.AttachmentMapper;
++import de.halbmann.sam.business.persons.controller.PersonMapper;
+ import org.mapstruct.*;
+ 
+ @Mapper(
+         componentModel = MappingConstants.ComponentModel.JAKARTA_CDI,
+         unmappedTargetPolicy = ReportingPolicy.ERROR,
+-        uses = {AttachmentMapper.class})
++        uses = {AttachmentMapper.class, PersonMapper.class})
+ public interface CollectionItemMapper {
+ 
+     default CollectionItem toDto(final CollectionItemEntity entity) {
+@@ -27,6 +28,12 @@ public interface CollectionItemMapper {
+     @Mapping(target = "sheetId", source = "sheet.id")
+     @Mapping(target = "title", source = "sheet.title")
+     @Mapping(target = "subtitle", source = "sheet.subtitle")
++    @Mapping(target = "composer", source = "sheet.composer")
++    @Mapping(target = "arranger", source = "sheet.arranger")
++    @Mapping(target = "difficultyLevel", source = "sheet.difficultyLevel")
++    @Mapping(target = "yearOfComposition", source = "sheet.yearOfComposition")
++    @Mapping(target = "sheetAttachmentCount", ignore = true)
++    @Mapping(target = "instrumentationAttachmentCount", ignore = true)
+     @Mapping(target = "genre", source = "sheet.genre")
+     @Mapping(target = "style", source = "sheet.style")
+     @Mapping(target = "duration", source = "sheet.duration")
+@@ -39,6 +46,12 @@ public interface CollectionItemMapper {
+     @Mapping(target = "sheetId", ignore = true)
+     @Mapping(target = "title", ignore = true)
+     @Mapping(target = "subtitle", ignore = true)
++    @Mapping(target = "composer", ignore = true)
++    @Mapping(target = "arranger", ignore = true)
++    @Mapping(target = "difficultyLevel", ignore = true)
++    @Mapping(target = "yearOfComposition", ignore = true)
++    @Mapping(target = "sheetAttachmentCount", ignore = true)
++    @Mapping(target = "instrumentationAttachmentCount", ignore = true)
+     @Mapping(target = "genre", ignore = true)
+     @Mapping(target = "style", ignore = true)
+     @Mapping(target = "duration", ignore = true)
+diff --git a/server/src/main/java/de/halbmann/sam/business/collections/controller/SheetCollectionService.java b/server/src/main/java/de/halbmann/sam/business/collections/controller/SheetCollectionService.java
+index cc98d28..850198f 100644
+--- a/server/src/main/java/de/halbmann/sam/business/collections/controller/SheetCollectionService.java
++++ b/server/src/main/java/de/halbmann/sam/business/collections/controller/SheetCollectionService.java
+@@ -41,6 +41,7 @@ import java.security.NoSuchAlgorithmException;
+ import java.util.ArrayList;
+ import java.util.HashSet;
+ import java.util.List;
++import java.util.Map;
+ import java.util.Set;
+ import java.util.UUID;
+ 
+@@ -192,6 +193,16 @@ public class SheetCollectionService {
+                 items.add(dto);
+             }
+         }
++        Set<UUID> sheetIds = new HashSet<>();
++        items.stream().filter(item -> item.getSheetId() != null).forEach(item -> sheetIds.add(item.getSheetId()));
++        Map<UUID, Long> sheetCounts = collectionItemRepository.sheetAttachmentCounts(sheetIds);
++        Map<UUID, Long> partCounts = collectionItemRepository.instrumentationAttachmentCounts(sheetIds);
++        for (CollectionItem item : items) {
++            if (item.getType() == CollectionItemType.SHEET) {
++                item.setSheetAttachmentCount(sheetCounts.getOrDefault(item.getSheetId(), 0L));
++                item.setInstrumentationAttachmentCount(partCounts.getOrDefault(item.getSheetId(), 0L));
++            }
++        }
+         PaginatedResponse<CollectionItem> response = new PaginatedResponse<>();
+         response.setData(items);
+         response.setPage(0);
 diff --git a/server/src/main/java/de/halbmann/sam/business/sheets/entity/SheetMusicEntity.java b/server/src/main/java/de/halbmann/sam/business/sheets/entity/SheetMusicEntity.java
 index ba90831..72a98b6 100644
 --- a/server/src/main/java/de/halbmann/sam/business/sheets/entity/SheetMusicEntity.java
@@ -181,6 +336,144 @@ index ba90831..72a98b6 100644
  
      @Embedded
      FingerprintEntity fingerprint;
+diff --git a/server/src/test/java/de/halbmann/sam/api/boundary/CollectionItemRemovalTest.java b/server/src/test/java/de/halbmann/sam/api/boundary/CollectionItemRemovalTest.java
+index d7f3de6..5e805b0 100644
+--- a/server/src/test/java/de/halbmann/sam/api/boundary/CollectionItemRemovalTest.java
++++ b/server/src/test/java/de/halbmann/sam/api/boundary/CollectionItemRemovalTest.java
+@@ -1,12 +1,21 @@
+ package de.halbmann.sam.api.boundary;
+ 
+ import static io.restassured.RestAssured.given;
++import static org.hamcrest.Matchers.equalTo;
++import static org.hamcrest.Matchers.nullValue;
+ import static org.junit.jupiter.api.Assertions.assertEquals;
+ 
+ import de.halbmann.sam.api.entity.collections.CollectionItemType;
+ import de.halbmann.sam.api.entity.collections.CreateCollectionItem;
+ import de.halbmann.sam.api.entity.collections.SheetCollection;
+ import de.halbmann.sam.api.entity.sheets.CreateSheetMusic;
++import de.halbmann.sam.api.entity.sheets.DifficultyLevel;
++import de.halbmann.sam.api.entity.sheets.Style;
++import de.halbmann.sam.business.documents.entity.AttachmentEntity;
++import de.halbmann.sam.business.instruments.entity.InstrumentEntity;
++import de.halbmann.sam.business.persons.entity.PersonEntity;
++import de.halbmann.sam.business.sheets.entity.InstrumentationEntity;
++import de.halbmann.sam.business.sheets.entity.SheetMusicEntity;
+ import de.halbmann.sam.business.collections.controller.SheetCollectionService;
+ import de.halbmann.sam.business.sheets.controller.SheetService;
+ import io.quarkus.narayana.jta.QuarkusTransaction;
+@@ -16,6 +25,7 @@ import io.restassured.http.ContentType;
+ import jakarta.inject.Inject;
+ import jakarta.persistence.EntityManager;
+ import java.util.ArrayList;
++import java.util.HashSet;
+ import java.util.List;
+ import java.util.UUID;
+ import org.junit.jupiter.api.AfterEach;
+@@ -48,6 +58,8 @@ class CollectionItemRemovalTest {
+ 
+     private final List<String> sheetIds = new ArrayList<>();
+     private String collectionId;
++    private final List<UUID> metadataPersonIds = new ArrayList<>();
++    private String metadataInstrumentId;
+ 
+     @BeforeEach
+     void createCollectionWithThreeSheets() {
+@@ -70,6 +82,94 @@ class CollectionItemRemovalTest {
+     void deleteData() {
+         collectionService.delete(collectionId);
+         sheetIds.forEach(sheetService::deleteSheet);
++        QuarkusTransaction.requiringNew().run(() -> {
++            metadataPersonIds.forEach(id -> entityManager.remove(entityManager.find(PersonEntity.class, id)));
++            if (metadataInstrumentId != null) {
++                entityManager.remove(entityManager.find(InstrumentEntity.class, metadataInstrumentId));
++            }
++        });
++    }
++
++
++    /** Collection rows carry catalogue metadata and counts, including repeated sheet references. */
++    @Test
++    void listItems_includesSheetMetadataAndAttachmentCounts_butNotForTextItems() {
++        UUID sheetId = UUID.fromString(sheetIds.getFirst());
++        QuarkusTransaction.requiringNew().run(() -> {
++            SheetMusicEntity sheet = entityManager.find(SheetMusicEntity.class, sheetId);
++            PersonEntity composer = new PersonEntity();
++            composer.setName("Collection Composer");
++            entityManager.persist(composer);
++            metadataPersonIds.add(composer.getId());
++            PersonEntity arranger = new PersonEntity();
++            arranger.setName("Collection Arranger");
++            entityManager.persist(arranger);
++            metadataPersonIds.add(arranger.getId());
++            sheet.setComposer(composer);
++            sheet.setArranger(arranger);
++            sheet.setDifficultyLevel(DifficultyLevel.ADVANCED);
++            sheet.setYearOfComposition(1995);
++            sheet.setStyle(Style.POP);
++            sheet.getAttachments().add(persistAttachment("Full score"));
++            sheet.getAttachments().add(persistAttachment("Recording"));
++
++            InstrumentEntity instrument = new InstrumentEntity();
++            metadataInstrumentId = "COLLECTION_" + UUID.randomUUID().toString().replace("-", "").toUpperCase();
++            instrument.setId(metadataInstrumentId);
++            instrument.setName("Collection test instrument");
++            entityManager.persist(instrument);
++            for (int partNumber = 1; partNumber <= 2; partNumber++) {
++                InstrumentationEntity part = new InstrumentationEntity();
++                part.setSheet(sheet);
++                part.setInstrument(instrument);
++                part.setPartLabel(String.valueOf(partNumber));
++                part.setAttachments(new HashSet<>());
++                for (int file = 0; file < partNumber; file++) {
++                    part.getAttachments().add(persistAttachment("Part " + partNumber + " file " + file));
++                }
++                entityManager.persist(part);
++                sheet.getInstrumentations().add(part);
++            }
++        });
++
++        CreateCollectionItem text = new CreateCollectionItem();
++        text.setType(CollectionItemType.TEXT);
++        text.setTextContent("Intermission");
++        collectionService.addItem(collectionId, text);
++        CreateCollectionItem repeated = new CreateCollectionItem();
++        repeated.setType(CollectionItemType.SHEET);
++        repeated.setSheetId(sheetId);
++        collectionService.addItem(collectionId, repeated);
++
++        var response = given().get(ITEMS, collectionId).then().statusCode(200);
++        for (int index : List.of(0, 4)) {
++            String row = "data[" + index + "]";
++            response.body(row + ".composer.name", equalTo("Collection Composer"))
++                    .body(row + ".arranger.name", equalTo("Collection Arranger"))
++                    .body(row + ".difficultyLevel", equalTo(4))
++                    .body(row + ".yearOfComposition", equalTo(1995))
++                    .body(row + ".genre", equalTo("FILM_MUSIC"))
++                    .body(row + ".style", equalTo("POP"))
++                    .body(row + ".sheetAttachmentCount", equalTo(2))
++                    .body(row + ".instrumentationAttachmentCount", equalTo(3));
++        }
++        response.body("data[1].sheetAttachmentCount", equalTo(0))
++                .body("data[1].instrumentationAttachmentCount", equalTo(0))
++                .body("data[3].type", equalTo("TEXT"))
++                .body("data[3].textContent", equalTo("Intermission"))
++                .body("data[3].composer", nullValue())
++                .body("data[3].arranger", nullValue())
++                .body("data[3].difficultyLevel", nullValue())
++                .body("data[3].yearOfComposition", nullValue())
++                .body("data[3].sheetAttachmentCount", nullValue())
++                .body("data[3].instrumentationAttachmentCount", nullValue());
++    }
++
++    private AttachmentEntity persistAttachment(String name) {
++        AttachmentEntity attachment = new AttachmentEntity();
++        attachment.setDisplayName(name);
++        entityManager.persist(attachment);
++        return attachment;
+     }
+ 
+     private List<String> itemIds() {
 diff --git a/server/src/test/java/de/halbmann/sam/api/boundary/MemberSheetContributionTest.java b/server/src/test/java/de/halbmann/sam/api/boundary/MemberSheetContributionTest.java
 new file mode 100644
 index 0000000..458f920
@@ -414,6 +707,124 @@ index 7cddfd5..c67674e 100644
 +
    update(id: string, data: SheetMusic): Observable<void> {
      return this.http.put<void>(`${this.baseUrl}/${id}`, data);
+   }
+diff --git a/ui/src/main/webui/src/app/features/collections/collection-sheets.html b/ui/src/main/webui/src/app/features/collections/collection-sheets.html
+index 76f843c..a7bb87a 100644
+--- a/ui/src/main/webui/src/app/features/collections/collection-sheets.html
++++ b/ui/src/main/webui/src/app/features/collections/collection-sheets.html
+@@ -51,6 +51,7 @@
+     [value]="items()"
+     [loading]="loading()"
+     [scrollable]="true"
++    [tableStyle]="{ 'min-width': '80rem' }"
+     (onRowReorder)="onRowReorder($event)"
+   >
+     <ng-template #header>
+@@ -59,9 +60,15 @@
+           <th class="w-8"></th>
+         }
+         <th class="w-12 text-right tabular-nums">{{ 'collections.items.columns.nr' | translate }}</th>
+-        <th>{{ 'collections.items.columns.title' | translate }}</th>
++        <th>{{ 'sheets.columns.title' | translate }}</th>
++        <th>{{ 'sheets.columns.composer' | translate }}</th>
++        <th>{{ 'sheets.columns.arranger' | translate }}</th>
++        <th class="whitespace-nowrap !text-center">{{ 'sheets.columns.difficulty' | translate }}</th>
++        <th>{{ 'sheets.columns.genre' | translate }}</th>
++        <th>{{ 'sheets.columns.style' | translate }}</th>
++        <th>{{ 'sheets.columns.year' | translate }}</th>
++        <th class="w-12 !text-center" [pTooltip]="'sheets.columns.attachments' | translate" tooltipPosition="top" [attr.aria-label]="'sheets.columns.attachments' | translate"><i class="pi pi-paperclip" aria-hidden="true"></i></th>
+         <th class="w-28">{{ 'collections.items.columns.type' | translate }}</th>
+-        <th class="w-32">{{ 'collections.items.columns.genre' | translate }}</th>
+         @if (auth.canWrite()) {
+           <th class="w-32" pFrozenColumn alignFrozen="right">{{ 'collections.items.columns.actions' | translate }}</th>
+         }
+@@ -119,13 +126,9 @@
+             }
+           }
+         </td>
+-        <td>
+-          <p-tag
+-            [value]="t.t('collections.items.types.' + item.type)"
+-            [severity]="item.type === 'SHEET' ? 'info' : 'secondary'"
+-            [rounded]="true"
+-          />
+-        </td>
++        <td>{{ item.type === 'SHEET' ? (item.composer?.name || '—') : '—' }}</td>
++        <td>{{ item.type === 'SHEET' ? (item.arranger?.name || '—') : '—' }}</td>
++        <td class="!text-center">{{ item.type === 'SHEET' ? difficultyLabel(item.difficultyLevel) : '—' }}</td>
+         <td>
+           @if (item.type === 'SHEET' && item.genre) {
+             {{ 'sheets.genres.' + item.genre | translate }}
+@@ -133,6 +136,26 @@
+             —
+           }
+         </td>
++        <td>{{ item.type === 'SHEET' && item.style ? ('sheets.styles.' + item.style | translate) : '—' }}</td>
++        <td>{{ item.type === 'SHEET' ? (item.yearOfComposition ?? '—') : '—' }}</td>
++        <td class="w-12 !text-center">
++          @if (totalAttachments(item) > 0) {
++            <span
++              class="inline-flex items-center gap-1 text-xs font-semibold text-[var(--p-text-muted-color)] cursor-default"
++              [pTooltip]="attachmentTooltip(item)"
++              tooltipPosition="left"
++            >{{ totalAttachments(item) }}</span>
++          } @else {
++            <span class="text-[var(--p-text-muted-color)] opacity-40">—</span>
++          }
++        </td>
++        <td>
++          <p-tag
++            [value]="t.t('collections.items.types.' + item.type)"
++            [severity]="item.type === 'SHEET' ? 'info' : 'secondary'"
++            [rounded]="true"
++          />
++        </td>
+         @if (auth.canWrite()) {
+           <td pFrozenColumn alignFrozen="right">
+             <app-row-actions [items]="rowMenuItems(item)" size="small">
+@@ -205,7 +228,7 @@
+ 
+     <ng-template #emptymessage>
+       <tr>
+-        <td colspan="6" class="text-center text-[var(--sam-text-muted)] !p-8">{{ 'collections.items.empty' | translate }}</td>
++        <td [attr.colspan]="auth.canWrite() ? 12 : 10" class="text-center text-[var(--sam-text-muted)] !p-8">{{ 'collections.items.empty' | translate }}</td>
+       </tr>
+     </ng-template>
+   </p-table>
+diff --git a/ui/src/main/webui/src/app/features/collections/collection-sheets.ts b/ui/src/main/webui/src/app/features/collections/collection-sheets.ts
+index 7a6bde9..7a919d1 100644
+--- a/ui/src/main/webui/src/app/features/collections/collection-sheets.ts
++++ b/ui/src/main/webui/src/app/features/collections/collection-sheets.ts
+@@ -219,6 +219,30 @@ export class CollectionSheets implements OnInit, OnChanges {
+     return DIFFICULTY_LEVELS[grade - 1] ?? '';
+   }
+ 
++  protected difficultyLabel(grade?: number): string {
++    const key = this.difficultyLevelKey(grade ?? 0);
++    return key ? this.t.t(`sheets.difficultyLevels.${key}`) : '—';
++  }
++
++  protected totalAttachments(item: CollectionItem): number {
++    if (item.type === 'TEXT') return item.attachment ? 1 : 0;
++    return (item.sheetAttachmentCount ?? 0) + (item.instrumentationAttachmentCount ?? 0);
++  }
++
++  protected attachmentTooltip(item: CollectionItem): string {
++    if (item.type === 'TEXT') return item.attachment?.displayName ?? '';
++    const parts: string[] = [];
++    if (item.sheetAttachmentCount) {
++      parts.push(this.t.t('sheets.columns.attachmentsTooltip.sheetLevel')
++        .replace('{{count}}', String(item.sheetAttachmentCount)));
++    }
++    if (item.instrumentationAttachmentCount) {
++      parts.push(this.t.t('sheets.columns.attachmentsTooltip.instrLevel')
++        .replace('{{count}}', String(item.instrumentationAttachmentCount)));
++    }
++    return parts.join(', ');
++  }
++
+   protected get canAddSheet(): boolean {
+     return !!this.selectedSheet;
    }
 diff --git a/ui/src/main/webui/src/app/features/sheets/sheet-form-page.html b/ui/src/main/webui/src/app/features/sheets/sheet-form-page.html
 index b04ad5c..7fedc34 100644
@@ -859,3 +1270,32 @@ index c278291..0e5f285 100644
    protected readonly sheets = signal<SheetMusicSearchResult[]>([]);
    protected readonly totalRecords = signal(0);
    protected readonly loading = signal(true);
+diff --git a/ui/src/main/webui/src/app/model/datamodels.d.ts b/ui/src/main/webui/src/app/model/datamodels.d.ts
+index 2f2f503..8e451fa 100644
+--- a/ui/src/main/webui/src/app/model/datamodels.d.ts
++++ b/ui/src/main/webui/src/app/model/datamodels.d.ts
+@@ -112,18 +112,24 @@ export interface SheetClassification {
+ }
+ 
+ export interface CollectionItem {
++    arranger?: Person;
+     attachment?: Attachment;
++    composer?: Person;
++    difficultyLevel?: short;
+     duration?: long;
+     genre?: Genre;
+     id?: string;
+     identifier: string;
++    instrumentationAttachmentCount?: long;
+     orderNumber?: number;
++    sheetAttachmentCount?: long;
+     sheetId?: string;
+     style?: Style;
+     subtitle?: string;
+     textContent?: string;
+     title?: string;
+     type: CollectionItemType;
++    yearOfComposition?: number;
+ }
+ 
+ export interface CollectionSheet {

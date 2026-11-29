@@ -14,6 +14,8 @@ Bestehende Stufe 1 wird als A angezeigt und erst beim nächsten manuellen Speich
 
 In der Tabellenansicht der Notenübersicht stehen Arrangeur und Schwierigkeitsgrad als eigene Spalten neben dem Komponisten. Der Schwierigkeitsgrad verwendet A–E; fehlende Angaben erscheinen als „—“.
 
+Die Stückliste innerhalb einer Sammlung zeigt dieselben Notenangaben: Titel, Komponist, Arrangeur, Schwierigkeitsgrad A–E, Genre, Stil, Jahr und Anzahl der Anhänge. Nummerierung, Typ und Sammlungsaktionen bleiben erhalten; bestehende Spalten werden nicht doppelt angezeigt. Die Angaben stammen direkt vom verknüpften Notenblatt und müssen nur dort gepflegt werden. Textblöcke bleiben verfügbar. Auf schmalen Bildschirmen lässt sich die Tabelle seitlich verschieben. Für die zusätzlichen Daten müssen UI und Server aus demselben neuen Build aktualisiert werden; eine Datenbankmigration ist nicht nötig.
+
 ## Noten hinzufügen für alle angemeldeten Mitglieder
 
 Frontend **und** Backend gehören zusammen. Beide Images einsetzen:
