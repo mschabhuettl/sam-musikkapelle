@@ -14,8 +14,6 @@ Bestehende Stufe 1 wird als A angezeigt und erst beim nächsten manuellen Speich
 
 In der Tabellenansicht der Notenübersicht stehen Arrangeur und Schwierigkeitsgrad als eigene Spalten neben dem Komponisten. Der Schwierigkeitsgrad verwendet A–E; fehlende Angaben erscheinen als „—“.
 
-Die gesamte Oberfläche ist mit `translate="no"`, der Kompatibilitätsklasse `notranslate` und einem Google-Übersetzungshinweis gegen automatische Browser-Übersetzung gekennzeichnet. Damit sollen Stücktitel und andere eingegebene Daten unverändert angezeigt werden. SAMs eigene Deutsch-/Englisch-Umschaltung bleibt aktiv. Übersetzungs-Erweiterungen, die diese Hinweise ignorieren, müssen im Browser für die SAM-Domain deaktiviert werden.
-
 ## Noten hinzufügen für alle angemeldeten Mitglieder
 
 Frontend **und** Backend gehören zusammen. Beide Images einsetzen:
