@@ -16,6 +16,8 @@ In der Tabellenansicht der Notenübersicht stehen Arrangeur und Schwierigkeitsgr
 
 Die Stückliste innerhalb einer Sammlung zeigt dieselben Notenangaben: Titel, Komponist, Arrangeur, Schwierigkeitsgrad A–E, Genre, Stil, Jahr und Anzahl der Anhänge. Nummerierung, Typ und Sammlungsaktionen bleiben erhalten; bestehende Spalten werden nicht doppelt angezeigt. Die Angaben stammen direkt vom verknüpften Notenblatt und müssen nur dort gepflegt werden. Textblöcke bleiben verfügbar. Auf schmalen Bildschirmen lässt sich die Tabelle seitlich verschieben. Für die zusätzlichen Daten müssen UI und Server aus demselben neuen Build aktualisiert werden; eine Datenbankmigration ist nicht nötig.
 
+Formulare geben den Speichern-Knopf nach einer fehlgeschlagenen Anfrage wieder frei, auch in der OnPush-Mitgliederansicht. Ein Fehler lässt das Formular mit seinen Eingaben offen; erst ein erfolgreicher Speichervorgang schließt es. Das separat gespeicherte Verknüpfen oder Trennen eines Benutzerkontos aktualisiert das Symbol in der Mitgliederliste sofort, ohne andere ungespeicherte Formularwerte zurückzusetzen. Ein Browser-Test prüft Verknüpfen, fehlgeschlagenes Speichern, Wiederholen mit erfolgreichem Abschluss und Trennen auf Desktop und Mobilgerät.
+
 ## Noten hinzufügen für alle angemeldeten Mitglieder
 
 Frontend **und** Backend gehören zusammen. Beide Images einsetzen:

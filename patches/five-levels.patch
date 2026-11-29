@@ -837,6 +837,109 @@ index 7a6bde9..7a919d1 100644
    protected get canAddSheet(): boolean {
      return !!this.selectedSheet;
    }
+diff --git a/ui/src/main/webui/src/app/features/members/member-form.ts b/ui/src/main/webui/src/app/features/members/member-form.ts
+index e616de6..e83b7d7 100644
+--- a/ui/src/main/webui/src/app/features/members/member-form.ts
++++ b/ui/src/main/webui/src/app/features/members/member-form.ts
+@@ -1,4 +1,4 @@
+-import { Component, computed, inject, Input, OnChanges, signal, ChangeDetectionStrategy } from '@angular/core';
++import { Component, computed, EventEmitter, inject, Input, OnChanges, Output, signal, ChangeDetectionStrategy } from '@angular/core';
+ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+ import { FormControl, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
+ import { FloatLabel } from '@openng/optimus-ui/floatlabel';
+@@ -34,6 +34,7 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+   protected readonly auth = inject(AuthService);
+ 
+   @Input() member: Member | null = null;
++  @Output() userLinkChanged = new EventEmitter<{ memberId: string; userId?: string }>();
+ 
+   protected readonly statusOptions = computed(() =>
+     STATUSES.map((s) => ({ label: this.t.t(`members.status.${s}`), value: s })),
+@@ -178,6 +179,8 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+       .subscribe({
+         next: () => {
+           this.linkedUser.set(user);
++          this.userSearchModel = user;
++          this.updateUserLink(user.id);
+           this.linking.set(false);
+           this.messageService.add({ severity: 'success', summary: this.t.t('members.form.linkSuccess') });
+         },
+@@ -204,6 +207,7 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+         next: () => {
+           this.linkedUser.set(null);
+           this.userSearchModel = null;
++          this.updateUserLink(undefined);
+           this.linking.set(false);
+           this.messageService.add({ severity: 'success', summary: this.t.t('members.form.unlinkSuccess') });
+         },
+@@ -214,6 +218,13 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+       });
+   }
+ 
++  private updateUserLink(userId: string | undefined): void {
++    // Linking saves independently of the other form fields. Notify the list without closing
++    // the dialog or resetting unsaved edits through a changed input reference.
++    this.member = { ...this.member!, userId };
++    this.userLinkChanged.emit({ memberId: this.member.id!, userId });
++  }
++
+   onPersonSearch(event: AutoCompleteCompleteEvent): void {
+     const query = event.query.trim();
+     if (!query) {
+diff --git a/ui/src/main/webui/src/app/features/members/members.html b/ui/src/main/webui/src/app/features/members/members.html
+index 2752f7a..f16c45d 100644
+--- a/ui/src/main/webui/src/app/features/members/members.html
++++ b/ui/src/main/webui/src/app/features/members/members.html
+@@ -61,13 +61,15 @@
+     </ng-template>
+ 
+     <ng-template #body let-member>
+-      <tr>
++      <tr [attr.data-testid]="'member-row-' + member.id">
+         <td class="font-medium">
+           <span class="inline-flex items-center gap-1.5">
+             {{ member.name }}
+             @if (auth.isAdmin() && member.userId) {
+               <i
+                 class="pi pi-link text-xs text-[var(--p-primary-color)]"
++                [attr.data-testid]="'member-linked-' + member.id"
++                [attr.aria-label]="t.t('members.linkedAccountTooltip')"
+                 [pTooltip]="t.t('members.linkedAccountTooltip')"
+                 tooltipPosition="top"
+               ></i>
+@@ -96,6 +98,7 @@
+             <app-row-actions [items]="rowMenuItems(member)">
+               <p-button
+                 icon="pi pi-pencil"
++                [attr.data-testid]="'btn-edit-member-' + member.id"
+                 [rounded]="true"
+                 [text]="true"
+                 styleClass="row-action"
+@@ -138,6 +141,7 @@
+     <app-member-form
+       [member]="editingItem"
+       (saved)="onSaved()"
++      (userLinkChanged)="onUserLinkChanged($event)"
+       (cancelled)="dialogVisible = false"
+     />
+   }
+diff --git a/ui/src/main/webui/src/app/features/members/members.ts b/ui/src/main/webui/src/app/features/members/members.ts
+index e5c209a..28e99d9 100644
+--- a/ui/src/main/webui/src/app/features/members/members.ts
++++ b/ui/src/main/webui/src/app/features/members/members.ts
+@@ -59,6 +59,12 @@ export class Members extends BaseCrudList<Member, MemberFilterRequest> {
+ 
+   protected statusFilter: MembershipStatus | null = null;
+ 
++  protected onUserLinkChanged(change: { memberId: string; userId?: string }): void {
++    this.items.update((members) => members.map((member) =>
++      member.id === change.memberId ? { ...member, userId: change.userId } : member,
++    ));
++  }
++
+   protected readonly statusOptions = computed(() =>
+     (['ACTIVE', 'PAUSED', 'FORMER'] as MembershipStatus[]).map((s) => ({
+       label: this.t.t(`members.status.${s}`),
 diff --git a/ui/src/main/webui/src/app/features/sheets/sheet-form-page.html b/ui/src/main/webui/src/app/features/sheets/sheet-form-page.html
 index b04ad5c..7fedc34 100644
 --- a/ui/src/main/webui/src/app/features/sheets/sheet-form-page.html
@@ -1310,3 +1413,180 @@ index 2f2f503..8e451fa 100644
  }
  
  export interface CollectionSheet {
+diff --git a/ui/src/main/webui/src/app/shared/base/base-form.spec.ts b/ui/src/main/webui/src/app/shared/base/base-form.spec.ts
+new file mode 100644
+index 0000000..1000059
+--- /dev/null
++++ b/ui/src/main/webui/src/app/shared/base/base-form.spec.ts
+@@ -0,0 +1,114 @@
++import { ChangeDetectionStrategy, Component, provideZonelessChangeDetection, ViewChild } from '@angular/core';
++import { TestBed } from '@angular/core/testing';
++import { FormControl, FormGroup, Validators } from '@angular/forms';
++import { EMPTY, Observable, of, Subject } from 'rxjs';
++import { TranslationService } from '../../core/translation.service';
++import { BaseForm } from './base-form';
++
++@Component({
++  selector: 'test-save-form',
++  changeDetection: ChangeDetectionStrategy.Eager,
++  template: `<button [disabled]="saving" (click)="submit()">{{ saving ? 'Saving' : 'Save' }}</button>`,
++})
++class SaveForm extends BaseForm<object, string> {
++  form = new FormGroup({ name: new FormControl('Bernhard', Validators.required) });
++  requestFactory: () => Observable<string> = () => of('saved');
++  getEntity = () => ({});
++  patchFormValues(): void {}
++  buildSaveRequest(): Observable<string> { return this.requestFactory(); }
++}
++
++/** Matches Members: an eager form nested inside an OnPush list/dialog. */
++@Component({
++  imports: [SaveForm],
++  changeDetection: ChangeDetectionStrategy.OnPush,
++  template: `<test-save-form (saved)="lastSaved = $event" />`,
++})
++class OnPushHost {
++  @ViewChild(SaveForm) form!: SaveForm;
++  lastSaved = '';
++}
++
++describe('BaseForm save lifecycle', () => {
++  beforeEach(async () => {
++    await TestBed.configureTestingModule({
++      imports: [OnPushHost],
++      providers: [
++        provideZonelessChangeDetection(),
++        { provide: TranslationService, useValue: { t: (key: string) => key } },
++      ],
++    }).compileComponents();
++  });
++
++  async function setup() {
++    const fixture = TestBed.createComponent(OnPushHost);
++    await fixture.whenStable();
++    const component = fixture.componentInstance.form;
++    const button = fixture.nativeElement.querySelector('button') as HTMLButtonElement;
++    const saved = vi.fn();
++    component.saved.subscribe(saved);
++    return { fixture, component, button, saved };
++  }
++
++  it('re-enables the visible button after an asynchronous error under OnPush', async () => {
++    const { fixture, component, button, saved } = await setup();
++    const response = new Subject<string>();
++    component.requestFactory = () => response;
++    button.click();
++    await fixture.whenStable();
++    expect(button.disabled).toBe(true);
++    await new Promise<void>((resolve) => setTimeout(() => {
++      response.error(new Error('Save rejected'));
++      resolve();
++    }));
++    await fixture.whenStable();
++    expect(component.saving).toBe(false);
++    expect(button.disabled).toBe(false);
++    expect(button.textContent).toBe('Save');
++    expect(saved).not.toHaveBeenCalled();
++  });
++
++  it('emits the successful result and clears the loading state', async () => {
++    const { fixture, component, button, saved } = await setup();
++    const response = new Subject<string>();
++    component.requestFactory = () => response;
++    button.click();
++    await fixture.whenStable();
++    response.next('member-saved');
++    response.complete();
++    await fixture.whenStable();
++    expect(saved).toHaveBeenCalledExactlyOnceWith('member-saved');
++    expect(fixture.componentInstance.lastSaved).toBe('member-saved');
++    expect(button.disabled).toBe(false);
++  });
++
++  it('ignores a second submission while the first request is pending', async () => {
++    const { component } = await setup();
++    const response = new Subject<string>();
++    component.requestFactory = vi.fn(() => response);
++    component.submit();
++    component.submit();
++    expect(component.requestFactory).toHaveBeenCalledTimes(1);
++    response.complete();
++  });
++
++  it('clears loading when a request completes without a result, without reporting success', async () => {
++    const { fixture, component, button, saved } = await setup();
++    component.requestFactory = () => EMPTY;
++    button.click();
++    await fixture.whenStable();
++    expect(component.saving).toBe(false);
++    expect(button.disabled).toBe(false);
++    expect(saved).not.toHaveBeenCalled();
++  });
++
++  it('clears loading if constructing the request throws, without reporting success', async () => {
++    const { fixture, component, button, saved } = await setup();
++    component.requestFactory = () => { throw new Error('Cannot build request'); };
++    expect(() => component.submit()).not.toThrow();
++    await fixture.whenStable();
++    expect(component.saving).toBe(false);
++    expect(button.disabled).toBe(false);
++    expect(saved).not.toHaveBeenCalled();
++  });
++});
+diff --git a/ui/src/main/webui/src/app/shared/base/base-form.ts b/ui/src/main/webui/src/app/shared/base/base-form.ts
+index 06bd439..962ecb7 100644
+--- a/ui/src/main/webui/src/app/shared/base/base-form.ts
++++ b/ui/src/main/webui/src/app/shared/base/base-form.ts
+@@ -1,7 +1,7 @@
+-import { DestroyRef, Directive, EventEmitter, inject, OnChanges, Output } from '@angular/core';
++import { DestroyRef, Directive, EventEmitter, inject, OnChanges, Output, signal } from '@angular/core';
+ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+ import { FormGroup } from '@angular/forms';
+-import { Observable } from 'rxjs';
++import { defer, finalize, Observable } from 'rxjs';
+ import { TranslationService } from '../../core/translation.service';
+ 
+ @Directive()
+@@ -12,7 +12,16 @@ export abstract class BaseForm<TEntity, TSaved = void> implements OnChanges {
+   @Output() saved = new EventEmitter<TSaved>();
+   @Output() cancelled = new EventEmitter<void>();
+ 
+-  saving = false;
++  private readonly savingState = signal(false);
++
++  /** Keep the boolean template API while notifying OnPush views after async completion. */
++  get saving(): boolean {
++    return this.savingState();
++  }
++
++  set saving(value: boolean) {
++    this.savingState.set(value);
++  }
+ 
+   abstract form: FormGroup;
+   abstract getEntity(): TEntity | null;
+@@ -41,17 +50,19 @@ export abstract class BaseForm<TEntity, TSaved = void> implements OnChanges {
+   }
+ 
+   protected onSave(): void {
+-    if (this.form.invalid) return;
++    if (this.form.invalid || this.saving) return;
+ 
+     this.saving = true;
+-    this.buildSaveRequest().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
++    defer(() => this.buildSaveRequest()).pipe(
++      takeUntilDestroyed(this.destroyRef),
++      finalize(() => { this.saving = false; }),
++    ).subscribe({
+       next: (result) => {
+         this.saving = false;
+         this.saved.emit(result);
+       },
+-      error: () => {
+-        this.saving = false;
+-      },
++      // HTTP errors are shown by the global interceptor; keep the form open for correction.
++      error: () => {},
+     });
+   }
+ }
