@@ -859,3 +859,17 @@ index c278291..0e5f285 100644
    protected readonly sheets = signal<SheetMusicSearchResult[]>([]);
    protected readonly totalRecords = signal(0);
    protected readonly loading = signal(true);
+diff --git a/ui/src/main/webui/src/index.html b/ui/src/main/webui/src/index.html
+index b8f26b9..f702a3c 100644
+--- a/ui/src/main/webui/src/index.html
++++ b/ui/src/main/webui/src/index.html
+@@ -1,7 +1,8 @@
+ <!doctype html>
+-<html lang="en">
++<html lang="en" translate="no" class="notranslate">
+ <head>
+   <meta charset="utf-8">
++  <meta name="google" content="notranslate">
+   <title>SAM — Sheet Archive for Music</title>
+   <base href="/">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
