@@ -837,8 +837,54 @@ index 7a6bde9..7a919d1 100644
    protected get canAddSheet(): boolean {
      return !!this.selectedSheet;
    }
+diff --git a/ui/src/main/webui/src/app/features/members/member-form.html b/ui/src/main/webui/src/app/features/members/member-form.html
+index fe7c088..748eecd 100644
+--- a/ui/src/main/webui/src/app/features/members/member-form.html
++++ b/ui/src/main/webui/src/app/features/members/member-form.html
+@@ -183,6 +183,7 @@
+             [text]="true"
+             size="small"
+             [loading]="linking()"
++            [disabled]="saving"
+             (onClick)="onUnlink()"
+           />
+         </div>
+@@ -196,13 +197,13 @@
+             [(ngModel)]="manualUserId"
+             [ngModelOptions]="{ standalone: true }"
+             [placeholder]="t.t('members.form.linkedUserIdHint')"
+-            [disabled]="linking()"
++            [disabled]="linking() || saving"
+             (keydown.enter)="$event.preventDefault(); onLinkById()"
+           />
+           <p-button
+             [label]="t.t('members.form.linkAction')"
+             size="small"
+-            [disabled]="!manualUserId.trim()"
++            [disabled]="!manualUserId.trim() || saving"
+             [loading]="linking()"
+             (onClick)="onLinkById()"
+           />
+@@ -220,7 +221,7 @@
+           [suggestions]="userSuggestions()"
+           optionLabel="username"
+           [placeholder]="t.t('members.form.linkedUserHint')"
+-          [disabled]="linking()"
++          [disabled]="linking() || saving"
+           [forceSelection]="true"
+           [minLength]="1"
+           (completeMethod)="onUserSearch($event)"
+@@ -250,7 +251,7 @@
+     <p-button
+       [label]="t.t('members.save')"
+       type="submit"
+-      [disabled]="form.invalid || saving"
++      [disabled]="form.invalid || saving || linking()"
+       [loading]="saving"
+     />
+   </div>
 diff --git a/ui/src/main/webui/src/app/features/members/member-form.ts b/ui/src/main/webui/src/app/features/members/member-form.ts
-index e616de6..e83b7d7 100644
+index e616de6..5cc5066 100644
 --- a/ui/src/main/webui/src/app/features/members/member-form.ts
 +++ b/ui/src/main/webui/src/app/features/members/member-form.ts
 @@ -1,4 +1,4 @@
@@ -855,7 +901,26 @@ index e616de6..e83b7d7 100644
  
    protected readonly statusOptions = computed(() =>
      STATUSES.map((s) => ({ label: this.t.t(`members.status.${s}`), value: s })),
-@@ -178,6 +179,8 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+@@ -151,6 +152,11 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+       : this.api.create(payload);
+   }
+ 
++  protected override onSave(): void {
++    if (this.linking()) return;
++    super.onSave();
++  }
++
+   userDisplayLabel(u: UserInfo): string {
+     const parts: string[] = [];
+     if (u.firstName) parts.push(u.firstName);
+@@ -172,12 +178,15 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+   }
+ 
+   onUserSelect(user: UserInfo): void {
++    if (this.saving || this.linking()) return;
+     this.linking.set(true);
+     this.api.linkUser(this.member!.id!, user.id)
+       .pipe(takeUntilDestroyed(this.destroyRef))
        .subscribe({
          next: () => {
            this.linkedUser.set(user);
@@ -864,7 +929,15 @@ index e616de6..e83b7d7 100644
            this.linking.set(false);
            this.messageService.add({ severity: 'success', summary: this.t.t('members.form.linkSuccess') });
          },
-@@ -204,6 +207,7 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+@@ -197,6 +206,7 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+   }
+ 
+   onUnlink(): void {
++    if (this.saving || this.linking()) return;
+     this.linking.set(true);
+     this.api.unlinkUser(this.member!.id!)
+       .pipe(takeUntilDestroyed(this.destroyRef))
+@@ -204,6 +214,7 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
          next: () => {
            this.linkedUser.set(null);
            this.userSearchModel = null;
@@ -872,7 +945,7 @@ index e616de6..e83b7d7 100644
            this.linking.set(false);
            this.messageService.add({ severity: 'success', summary: this.t.t('members.form.unlinkSuccess') });
          },
-@@ -214,6 +218,13 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
+@@ -214,6 +225,13 @@ export class MemberForm extends BaseForm<Member, Member> implements OnChanges {
        });
    }
  

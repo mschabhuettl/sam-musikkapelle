@@ -6,6 +6,8 @@ test('linked member recovers from failed save, retries and closes without reload
   let member = { id: 'member-1', name: 'Bernhard Test', status: 'ACTIVE', instruments: [] };
   const user = { id: 'user-1', username: 'b.thiebet', firstName: 'Bernhard', lastName: 'Test' };
   let saves = 0;
+  let releaseLink;
+  const linkGate = new Promise(resolve => { releaseLink = resolve; });
   let releaseFailure;
   const failureGate = new Promise(resolve => { releaseFailure = resolve; });
   await page.route('**/api/**', async route => {
@@ -20,6 +22,7 @@ test('linked member recovers from failed save, retries and closes without reload
     if (path === '/api/admin/users') return route.fulfill({ json: [user] });
     if (path === '/api/admin/users/user-1') return route.fulfill({ json: user });
     if (request.method() === 'PUT' && path === '/api/members/member-1/user/user-1') {
+      await linkGate;
       member = { ...member, userId: user.id };
       return route.fulfill({ status: 204 });
     }
@@ -52,13 +55,18 @@ test('linked member recovers from failed save, retries and closes without reload
   };
   await openEditor();
   const dialog = page.getByRole('dialog', { name: 'Mitglied bearbeiten', exact: true });
+  const save = dialog.getByRole('button', { name: 'Speichern', exact: true });
   await dialog.locator('#member-name').fill('Bernhard bearbeitet');
   await dialog.getByPlaceholder('Nach Name oder E-Mail suchen…').fill('b.thiebet');
   await page.getByRole('option').filter({ hasText: 'b.thiebet' }).click();
+  await expect(save).toBeDisabled();
+  await dialog.locator('#member-name').press('Enter');
+  expect(saves).toBe(0);
+  releaseLink();
   await expect(page.getByTestId('member-linked-member-1')).toHaveCount(1);
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('#member-name')).toHaveValue('Bernhard bearbeitet');
-  const save = dialog.getByRole('button', { name: 'Speichern', exact: true });
+  await expect(save).toBeEnabled();
   await save.click();
   await expect(save).toBeDisabled();
   releaseFailure();
